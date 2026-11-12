@@ -1311,6 +1311,33 @@ class TestKeysTaproot(unittest.TestCase):
         self.assertEqual(addr_dict['public_key_hash'], pubkeyhash)
         self.assertEqual(addr_dict['script_type'], 'p2tr')
 
+    def test_keys_address_witness_versions(self):
+        # The script type depends on witness version and program length: only v0 with 20 or 32 bytes and v1 with
+        # 32 bytes have spending rules
+        for address, witver, script_type in [
+            ('bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', 0, 'p2wpkh'),
+            ('tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7', 0, 'p2wsh'),
+            ('bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0', 1, 'p2tr'),
+            ('bc1pw508d6qejxtdg4y5r3zarvary0c5xw7kj9wkru', 1, 'unknown'),
+            ('bc1pw508d6qejxtdg4y5r3zarvary0c5xw7kw508d6qejxtdg4y5r3zarvary0c5xw7kt5nd6y', 1, 'unknown'),
+            ('bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hczue302p9', 1, 'unknown'),
+            ('bc1zw508d6qejxtdg4y5r3zarvary0c5xw7k0w7t5p', 2, 'unknown'),
+            ('bc1z0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vq2tdauy', 2, 'unknown'),
+            ('bc1sw50qgdz25j', 16, 'unknown'),
+            ('bc1sw508d6qejxtdg4y5r3zarvary0c5xw7kw508d6qejxtdg4y5r3zarvary0c5xw7kzps3ud', 16, 'unknown'),
+        ]:
+            addr_dict = deserialize_address(address)
+            self.assertEqual(addr_dict['witver'], witver)
+            self.assertEqual(addr_dict['script_type'], script_type)
+            if len(addr_dict['public_key_hash_bytes']) in [20, 32, 40]:
+                addr = Address.parse(address)
+                self.assertEqual(addr.witver, witver)
+                self.assertEqual(addr.address, address)
+        # p2tr uses witness version 1 if no version is given, also with a witness type
+        addr = Address(hashed_data='79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798',
+                       script_type='p2tr', witness_type='taproot', encoding='bech32')
+        self.assertEqual(addr.address, 'bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0')
+
 
 class TestKeysMessages(unittest.TestCase):
 
