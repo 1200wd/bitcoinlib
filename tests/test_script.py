@@ -974,6 +974,11 @@ class TestScript(unittest.TestCase, CustomAssertions):
         self.assertListEqual(s.commands, clist)
         self.assertEqual(s.view(), script_str_2)
 
+    def test_script_str_numbers(self):
+        self.assertTrue(Script.parse_str("100 100 OP_ADD 200 OP_EQUAL").evaluate())
+        self.assertTrue(Script.parse_str("500 500 OP_ADD 1000 OP_EQUAL").evaluate())
+        self.assertListEqual(Script.parse_str("128 255 1000").commands, [b'\x80\x00', b'\xff\x00', b'\xe8\x03'])
+
     def test_script_locking_type(self):
         script_str = (b'"\x00 \x04\x7f\x8d]S\x04\xb8\xa1x\xbf\xfb\xd7\xc1\xc0\xc7\xc2To\xc9O\xc3\xb2\x91\n\xdb\x9db'
                       b'\x19\x85{]\x9f')
