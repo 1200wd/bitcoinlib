@@ -59,6 +59,7 @@ class TestValue(unittest.TestCase):
         self.assertEqual(Value.from_satoshi(10000, 1), '0.00010000 BTC')
         self.assertEqual(Value('10000 sat', 'm'), '0.10000 mBTC')
         self.assertEqual(Value(0.1, 'm'), '0.10000 mBTC')
+        self.assertEqual(Value(-0.33, 'm'), '-0.33000 mBTC')
         self.assertEqual(Value.from_satoshi(10000, 'm'), '0.10000 mBTC')
         self.assertNotEqual(Value.from_satoshi(10001, 'm'), '0.10000 mBTC')
 
@@ -98,6 +99,7 @@ class TestValue(unittest.TestCase):
         self.assertEqual(Value(10000000000000).str('m'), '10000000000000000.00000 mBTC')
         self.assertEqual(Value(10).str(0.001), '10000.00000 mBTC')
         self.assertEqual(Value('10 kBTC').str(1), '10000.00000000 BTC')
+        self.assertEqual(Value('-10 kBTC').str(1), '-10000.00000000 BTC')
         self.assertEqual(Value('10 kLTC').str(1), '10000.00000000 LTC')
         self.assertEqual(Value('0.00021 YBTC').str(1), '210000000000000000000.00000000 BTC')
         self.assertEqual(Value('127127504620 Doge').str('TDoge'), '0.12712750 TDOGE')
@@ -114,6 +116,9 @@ class TestValue(unittest.TestCase):
         self.assertEqual(Value('0.001 mBTC').str('auto'), '100 sat')
         self.assertEqual(Value('50000000000 µBTC').str('auto'), '50.00000000 kBTC')
         self.assertEqual(Value('2100000000000000 sat').str('auto'), '21.00000000 MBTC')
+        self.assertEqual(Value(0).str('auto'), '0.00000000 BTC')
+        self.assertEqual(Value('-0.0005 BTC').str('auto'), '-500.00 µBTC')
+        self.assertEqual(Value('-1200 sat').str_auto(), '-12.00 µBTC')
 
     def test_value_operators_comparison(self):
         self.assertTrue(Value(3) < Value(5))
@@ -147,7 +152,9 @@ class TestValue(unittest.TestCase):
         self.assertEqual(value1 - Value('500 mBTC'), Value('2.50000000 BTC'))
         self.assertEqual(str(value1 + 0.5), '3.50000000 BTC')
         self.assertEqual(str(value1 - 0.5), '2.50000000 BTC')
+        self.assertEqual(str(value1 - 3.5), '-0.50000000 BTC')
         self.assertEqual(str(value1 * 2), '6.00000000 BTC')
+        self.assertEqual(str(value1 * -1), '-3.00000000 BTC')
         value1 += Value(2)
         self.assertEqual(str(value1), '5.00000000 BTC')
         value1 -= Value(2)
@@ -157,6 +164,7 @@ class TestValue(unittest.TestCase):
         # self.assertEqual(str(Value('5000000 sat') // 3), '666.00000000 BTC')
         self.assertEqual(str(round(Value('2 BTC') / 3, 2)), '0.67000000 BTC')
         self.assertEqual(str(round(Value('2 BTC') / 3)), '1.00000000 BTC')
+        self.assertEqual(str(round(Value('-2 BTC') / 3)), '-1.00000000 BTC')
         self.assertEqual(str(round(Value('1234.56 mBTC'), 1)), '1234.60000 mBTC')
         self.assertEqual(str(round(Value('500.4 mBTC'))), '500.00000 mBTC')
         self.assertEqual(str(round(Value('12345 sat'), -2)), '12300 sat')
