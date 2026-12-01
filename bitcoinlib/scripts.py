@@ -543,7 +543,7 @@ class Script(object):
                 if 0 < ival <= 16:
                     s_items.append(ival.to_bytes(1, 'big'))
                 else:
-                    s_items.append(int_to_varbyteint(ival))
+                    s_items.append(encode_num(ival) if ival else b'\0')
             elif item.startswith('OP_'):
                 s_items.append(getattr(op, item.lower(), 'unknown-command-%s' % item))
             else:
