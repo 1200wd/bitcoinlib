@@ -968,6 +968,8 @@ class TestAddress(unittest.TestCase):
         self.assertEqual(addr_dict['public_key_hash'], 'b3fde27ce24e88b22a8340c903deaf91fade4d5a')
         self.assertEqual(addr_dict['encoding'], 'bech32')
         self.assertEqual(addr_dict['script_type'], 'p2wpkh')
+        self.assertEqual(deserialize_address(address.upper())['network'], 'bitcoin')
+        self.assertRaises(EncodingError, deserialize_address, 'B' + address[1:])
 
     def test_key_address_p2sh_p2wpkh(self):
         pk = 'd80229e1b5eae5b4f9e11698d73f5468e45631e6d256e500ceb51f4f49d99e78'
