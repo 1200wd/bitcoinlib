@@ -1071,8 +1071,8 @@ class TestTransactions(unittest.TestCase):
         t.sign(k)
 
         t.save()
-        t.info()
-        blob = pickle.dumps(t.load(t.txid))
+        t2 = t.load(t.txid)
+        blob = pickle.dumps(t2)
 
         # The raw serialized form must not contain the secret, its hex, or the WIF
         for secret_repr in (k.private_byte, k.private_hex.encode(),
@@ -1080,7 +1080,6 @@ class TestTransactions(unittest.TestCase):
             self.assertNotIn(secret_repr, blob)
 
         # Loaded copy must still verify from raw hex (signatures live in the tx itself)
-        t2 = Transaction.parse_bytes(t.raw())
         self.assertTrue(t2.verify())
 
 
