@@ -1064,6 +1064,8 @@ class Transaction(object):
 
         Specify transaction ID or filename.
 
+        WARNING: Only load transaction objects from trusted sources! A transaction file can contain malicious code.
+
         :param txid: Transaction ID. Transaction object will be read from .bitcoinlib datadir
         :type txid: str
         :param filename: Name of transaction object file
@@ -2142,6 +2144,36 @@ class Transaction(object):
         for inp in input_list:
             self.inputs[inp].update_scripts()
 
+    def public(self):
+        """Return a copy of this transaction with all private information removed.
+
+        Private key material is removed from input keys, and signature
+        secrets and nonces are cleared. Use before serializing a
+        transaction for storage or export.
+        """
+        t = deepcopy(self)
+        for inp in t.inputs:
+            # 1) Replace private keys with their public counterparts
+            public_keys = []
+            for k in inp.keys:
+                if k is not None and k.is_private:
+                    public_keys.append(k.public())
+                else:
+                    public_keys.append(k)
+            inp.keys = public_keys
+
+            # 2) Strip secrets and nonces from Signature objects
+            public_sigs = []
+            for sig in inp.signatures:
+                if sig is None:
+                    continue
+                psig = copy(sig)  # shallow copy: signature blob stays shared
+                psig.secret = None  # private key
+                psig.k = None  # RFC6979 nonce (with the signature, recovers the key)
+                public_sigs.append(psig)
+            inp.signatures = public_sigs
+        return t
+
     def save(self, filename=None):
         """
         Store transaction object as file, so it can be imported in bitcoinlib later with the :func:`load` method.
@@ -2158,7 +2190,7 @@ class Transaction(object):
             if not p.parent or str(p.parent) == '.':
                 p = Path(BCL_DATA_DIR, filename)
         f = p.open('wb')
-        pickle.dump(self, f)
+        pickle.dump(self.public(), f)
         f.close()
 
     def shuffle_inputs(self):

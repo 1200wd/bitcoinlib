@@ -20,7 +20,7 @@
 
 import math
 import numbers
-from copy import deepcopy
+from copy import deepcopy, copy
 import hashlib
 import unicodedata
 from bitcoinlib.main import *

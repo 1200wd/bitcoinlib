@@ -1048,7 +1048,7 @@ class WalletTransaction(Transaction):
                 p = Path(BCL_DATA_DIR, filename)
         f = p.open('wb')
         t = self.to_transaction()
-        pickle.dump(t, f)
+        pickle.dump(t.public(), f)
         f.close()
 
     def delete(self):
@@ -4674,6 +4674,8 @@ class Wallet(object):
         Load a transaction object from a file which has been stored with the :func:`Transaction.save` method.
 
         Specify transaction ID or filename.
+
+        WARNING: Only load transaction objects from trusted sources! A transaction file can contain malicious code.
 
         :param txid: Transaction ID. The Transaction object will be read from .bitcoinlib datadir
         :type txid: str
