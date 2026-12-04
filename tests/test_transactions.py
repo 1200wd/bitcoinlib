@@ -307,6 +307,36 @@ class TestTransactions(unittest.TestCase):
         t.sign(pk2.private_byte, 1)
         self.assertTrue(t.verify())
 
+    def test_transactions_sign_skip_unsignable_inputs(self):
+        # Signing all inputs skips inputs which can not be signed with the given keys, and signs the other inputs
+        pk1 = HDKey('xprvA3PZhxgsb5cogy52pm8eJf21gW2epoetxdCZxpmBWddViHmB7wgR4apQVxRHmyngapZ14pBzWSCP6sztWn8EaMmnwZaj'
+                    'fs7oS6rZDYdnrwh')
+        pk2 = HDKey('xprvA3PZhxgsb5cojKHWdGGFBNut51QbAe5arWb7s7cJ9cT6zThQJFvYKKZDcmFirWJVVHgRYzqLc9XnuDMrP3Qwy8sK8Zu5'
+                    'MisgvXVtGdwDhrH')
+        utxo_hash = '0177ac29fa8b2960051321c730c6f15017503aa5b9c1dd2d61e7286e366fbaba'
+
+        def new_transaction():
+            input1 = Input(prev_txid=utxo_hash, output_n=0, keys=pk1.public_byte, index_n=0, witness_type='legacy')
+            input2 = Input(prev_txid=utxo_hash, output_n=1, keys=pk2.public_byte, index_n=1, witness_type='legacy')
+            output1 = Output(value=900000, address='1J3pt9koWJZTo2jarg98RL89iJqff9Kobp')
+            output2 = Output(value=150000, address='1Ht9iDJ3FjwweQNuj451QVL6RAP5qxadFb')
+            return Transaction(inputs=[input1, input2], outputs=[output1, output2])
+
+        # Only the key of the second input
+        t = new_transaction()
+        t.sign(pk2, fail_on_unknown_key=False)
+        self.assertEqual([len(inp.signatures) for inp in t.inputs], [0, 1])
+        t.sign(pk1, fail_on_unknown_key=False)
+        self.assertEqual([len(inp.signatures) for inp in t.inputs], [1, 1])
+        self.assertTrue(t.verify())
+
+        # First input is already signed with a key which is given again
+        t = new_transaction()
+        t.sign(pk1, 0)
+        t.sign([pk1, pk2], fail_on_unknown_key=False)
+        self.assertEqual([len(inp.signatures) for inp in t.inputs], [1, 1])
+        self.assertTrue(t.verify())
+
     def test_transaction_parse_short_signature(self):
         # txid: 69ac9a4eedbe76d9e8280c72cf081425cd3dd97222a394d11efad734f6fdc304
         rawtx = '010000000567dca68f795a97a34ee4cbff4d82484d461c34952ed7fa0157e90ef83658ec0a0000000088453042022054dc8' \
@@ -1568,6 +1598,21 @@ class TestTransactionsMultisig(unittest.TestCase):
         self.assertEqual(len(t.inputs[0].signatures), 1)
         t.sign(self.pk1)  # Sign again with same key
         self.assertEqual(len(t.inputs[0].signatures), 1)
+
+    def test_transaction_multisig_sign_with_already_signed_key(self):
+        # A key which already signed does not stop the other given keys from signing
+        t = Transaction(network='testnet')
+        t.add_input(self.utxo_prev_tx, self.utxo_output_n,
+                    [self.pk1.public_byte, self.pk2.public_byte, self.pk3.public_byte, self.pk4.public_byte,
+                     self.pk5.public_byte], script_type='p2sh_multisig', sigs_required=3, witness_type='legacy')
+
+        t.add_output(100000, 'mi1Lxs5boL6nDM3teraP3moVfLXJXWrWSK')
+        t.add_output(self.utxo_tbtcleft - 110000, '2Mt1veesS36nYspXhkMXYKGHRAbtEYF6b8W')
+
+        t.sign(self.pk1)
+        t.sign([self.pk1, self.pk2, self.pk3])
+        self.assertEqual(len(t.inputs[0].signatures), 3)
+        self.assertTrue(t.verify())
 
     def test_transaction_multisig_sign_extra_sig(self):
         t = Transaction(network='testnet')
