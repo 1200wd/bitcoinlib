@@ -2337,7 +2337,7 @@ class HDKey(Key):
         >>> ck.child_index
         10
 
-        :param index: Key index number
+        :param index: Key index number. An index of 0x80000000 or higher always gives a hardened child, as in BIP32
         :type index: int
         :param hardened: Specify if a key must be hardened (True) or normal (False)
         :type hardened: bool
@@ -2351,7 +2351,7 @@ class HDKey(Key):
             network = self.network.name
         if not self.is_private:
             raise BKeyError("Need a private key to create child private key")
-        if hardened:
+        if hardened or index >= 0x80000000:
             index |= 0x80000000
             data = b'\0' + self.private_byte + index.to_bytes(4, 'big')
         else:
@@ -2397,7 +2397,7 @@ class HDKey(Key):
         """
         if network is None:
             network = self.network.name
-        if index > 0x80000000:
+        if index >= 0x80000000:
             raise BKeyError("Cannot derive hardened key from public private key. Index must be less than 0x80000000")
         data = self.public_byte + index.to_bytes(4, 'big')
         key, chain = self._key_derivation(data)
