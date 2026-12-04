@@ -65,7 +65,8 @@ class TestStack(unittest.TestCase):
     def test_stack_op_2swap(self):
         st = Stack.from_ints(range(1, 5))
         self.assertTrue(st.op_2swap())
-        self.assertEqual(st, [b'\x04', b'\x03', b'\x01', b'\x02'])
+        self.assertEqual(st, [b'\x03', b'\x04', b'\x01', b'\x02'])
+        self.assertRaisesRegex(IndexError, 'requires minimum of 4 stack items', Stack.from_ints([1, 2, 3]).op_2swap)
 
     def test_stack_op_ifdup(self):
         st = Stack([b''])
@@ -109,18 +110,26 @@ class TestStack(unittest.TestCase):
         self.assertEqual(st, [b'\x01', b'\x02', b'\x01'])
 
     def test_stack_op_pick(self):
-        st = Stack.from_ints([1, 2, 3, 3])
+        st = Stack.from_ints([1, 2, 3, 2])
         self.assertTrue(st.op_pick())
         self.assertEqual(st.as_ints(), [1, 2, 3, 1])
-        st = Stack.from_ints([1, 2, 3, 4])
+        st = Stack.from_ints([1, 2, 3, 0])
+        self.assertTrue(st.op_pick())
+        self.assertEqual(st.as_ints(), [1, 2, 3, 3])
+        st = Stack.from_ints([1, 2, 3, 3])
         self.assertRaisesRegex(IndexError, 'list index out of range', st.op_pick)
+        self.assertFalse(Stack.from_ints([1, 2, 3, -1]).op_pick())
 
     def test_stack_op_roll(self):
-        st = Stack.from_ints([1, 2, 3, 3])
+        st = Stack.from_ints([1, 2, 3, 2])
         self.assertTrue(st.op_roll())
         self.assertEqual(st.as_ints(), [2, 3, 1])
-        st = Stack.from_ints([1, 2, 3, 4])
+        st = Stack.from_ints([1, 2, 3, 0])
+        self.assertTrue(st.op_roll())
+        self.assertEqual(st.as_ints(), [1, 2, 3])
+        st = Stack.from_ints([1, 2, 3, 3])
         self.assertRaisesRegex(IndexError, 'pop index out of range', st.op_roll)
+        self.assertFalse(Stack.from_ints([1, 2, 3, -1]).op_roll())
 
     def test_stack_op_rot(self):
         st = Stack.from_ints([1, 2, 3])
@@ -137,8 +146,8 @@ class TestStack(unittest.TestCase):
     def test_stack_op_tuck(self):
         st = Stack.from_ints([1, 2])
         self.assertTrue(st.op_tuck())
-        self.assertEqual(st, [b'\x01', b'\x02', b'\x01'])
-        self.assertRaisesRegex(IndexError, 'list index out of range', Stack([2]).op_tuck)
+        self.assertEqual(st, [b'\x02', b'\x01', b'\x02'])
+        self.assertRaisesRegex(IndexError, 'requires minimum of 2 stack items', Stack([2]).op_tuck)
 
     def test_stack_op_size(self):
         st = Stack([b'\x02\x88\xff'])
@@ -792,6 +801,25 @@ class TestScript(unittest.TestCase, CustomAssertions):
         self.assertEqual(str(script), "signature key OP_DUP OP_HASH160 data-20 OP_EQUALVERIFY OP_CHECKSIG")
         transaction_hash = bytes.fromhex('12824db63e7856d00ee5e109fd1c26ac8a6a015858c26f4b336274f6b52da1c3')
         self.assertTrue(script.evaluate(message=transaction_hash))
+
+    def test_script_stack_ops_core_vectors(self):
+        # from bitcoin core src/test/data/script_tests.json
+        vectors = [
+            ('0116011501140079011488745387', True),  # 22 21 20 0 PICK 20 EQUALVERIFY DEPTH 3 EQUAL
+            ('0116011501145179011588745387', True),  # 22 21 20 1 PICK 21 EQUALVERIFY DEPTH 3 EQUAL
+            ('0116011501145279011688745387', True),  # 22 21 20 2 PICK 22 EQUALVERIFY DEPTH 3 EQUAL
+            ('011601150114007a011488745287', True),  # 22 21 20 0 ROLL 20 EQUALVERIFY DEPTH 2 EQUAL
+            ('011601150114517a011588745287', True),  # 22 21 20 1 ROLL 21 EQUALVERIFY DEPTH 2 EQUAL
+            ('011601150114527a011688745287', True),  # 22 21 20 2 ROLL 22 EQUALVERIFY DEPTH 2 EQUAL
+            ('510000005379', True),  # 1 0 0 0 3 PICK
+            ('51000000537a', True),  # 1 0 0 0 3 ROLL
+            ('00517d', True),  # 0 1 TUCK
+            ('00517d7453887c6d', True),  # 0 1 TUCK DEPTH 3 EQUALVERIFY SWAP 2DROP
+            ('51007d7453887c6d', False),  # 1 0 TUCK DEPTH 3 EQUALVERIFY SWAP 2DROP
+            ('51525354725288518854885387', True),  # 1 2 3 4 2SWAP 2 EQUALVERIFY 1 EQUALVERIFY 4 EQUALVERIFY 3 EQUAL
+        ]
+        for script_hex, expected in vectors:
+            self.assertEqual(Script.parse_hex(script_hex).evaluate(), expected, script_hex)
 
     def test_script_create_simple(self):
         script = Script([op.op_2, op.op_5, op.op_sub, op.op_1])
