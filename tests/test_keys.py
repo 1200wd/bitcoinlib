@@ -653,6 +653,22 @@ class TestHDKeysChildKeyDerivation(unittest.TestCase):
         k = HDKey(pk, network='litecoin')
         self.assertEqual(k.public_master().address(), 'LZ4gg2m6uNY3vj9RUFkderRP18ChTwWyiq')
 
+    def test_hdkey_child_private_index_hardened_range(self):
+        # BIP32: an index >= 2^31 is a hardened child, even without the hardened flag
+        sk = self.k.child_private(0x80000000)
+        self.assertEqual(sk.child_index, 0x80000000)
+        self.assertEqual('xprv9uHRZZhk6KAJC1avXpDAp4MDc3sQKNxDiPvvkX8Br5ngLNv1TxvUxt4cV1rGL5hj6KCesnDYUhd7oWgT11eZG7'
+                         'XnxHrnYeSvkzY7d2bhkJ7', sk.wif(is_private=True))
+        self.assertEqual(sk.wif(is_private=True), self.k.child_private(0, hardened=True).wif(is_private=True))
+        self.assertEqual(sk.wif(is_private=True), self.k.key_for_path('m/2147483648').wif(is_private=True))
+
+    def test_hdkey_child_public_index_hardened_range(self):
+        k = self.k.public()
+        self.assertRaisesRegex(BKeyError, "Cannot derive hardened key from public private key",
+                               k.child_public, 0x80000000)
+        self.assertEqual(k.child_public(0x7fffffff).public_hex,
+                         self.k.child_private(0x7fffffff).public_hex)
+
     def test_hdkey_derive_from_public_error(self):
         k = HDKey().public()
         self.assertRaisesRegex(BKeyError, "Need a private key to create child private key", k.child_private)
