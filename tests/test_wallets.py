@@ -282,8 +282,7 @@ class TestWalletCreate(unittest.TestCase):
     def test_wallet_create_multisig_different_keypath(self):
         pk1 = HDKey('02f677505d031120ab8fc123f22844403edbc1f2d90154de248149a049d14963a1',
                     network='bitcoinlib_test')
-        pk2 = HDKey('0275fc9447307a0f9b9c569fc174619dcbe71bb537c13edcbaab4671db9c735eb1',
-                    network='bitcoinlib_test')
+        pk2 = HDKey('b66ed9778029d32ebede042c79f448da8f7ab9efba19c63b7d3cdf6925203b71', network='bitcoinlib_test')
         key_paths1 = [
                 ["m", "change", "address_index"],
                 KEY_PATH_BITCOINCORE
@@ -302,6 +301,24 @@ class TestWalletCreate(unittest.TestCase):
         self.assertEqual(a1.address, a2.address)
         self.assertEqual(w2.cosigner[0].key_path, ["m", "change", "address_index"],)
         self.assertEqual(w2.cosigner[1].key_path, ["m", "account'", "change'", "address_index'"])
+
+    def test_wallet_create_master_public_key_hardened_error(self):
+        # A hardened level of the key path cannot be derived from a master (depth 0) public key
+        k = HDKey.from_seed('000102030405060708090a0b0c0d0e0f', witness_type='legacy')
+        name = 'test_wallet_create_master_public_key_hardened_error'
+        self.assertRaisesRegex(WalletError, "Cannot derive hardened levels of key path", wallet_create_or_open,
+                               name, keys=k.public().wif_public(), witness_type='legacy', db_uri=self.database_uri)
+        self.assertRaisesRegex(WalletError, "Cannot derive hardened levels of key path", wallet_create_or_open,
+                               name, keys=[HDKey(witness_type='legacy'), k.public()], witness_type='legacy',
+                               db_uri=self.database_uri)
+        self.assertRaisesRegex(WalletError, "Cannot derive hardened levels of key path", wallet_create_or_open,
+                               name, keys=k.public(), key_path="m/44H/0H/0H/change/address_index",
+                               witness_type='legacy', db_uri=self.database_uri)
+        self.assertFalse(wallet_exists(name, db_uri=self.database_uri))
+        # Keys of a single key wallet are not derived, so a key path with hardened levels is allowed
+        w = wallet_create_or_open(name, keys=k.public(), scheme='single', key_path=KEY_PATH_BITCOINCORE,
+                                  witness_type='legacy', db_uri=self.database_uri)
+        self.assertEqual(w.get_key().address, k.address())
 
     @classmethod
     def tearDownClass(cls):
@@ -1123,6 +1140,18 @@ class TestWalletBitcoinlibTestnet(unittest.TestCase):
         self.assertRaisesRegex(WalletError, "Cannot sweep wallet, no UTXO's found",
                                 w.sweep, '21DBmFUMQMP7A6KeENXgZQ4wJdSCeGc2zFo', broadcast=True)
 
+    def test_wallet_bitcoinlib_testnet_sign_with_public_master_key(self):
+        # Hardened levels cannot be derived from a public master key, so sign() skips these key paths and signs
+        # with the private keys of the wallet
+        k = HDKey(network='bitcoinlib_test')
+        w = Wallet.create('test_wallet_bitcoinlib_testnet_sign_with_public_master_key', keys=k,
+                          network='bitcoinlib_test', db_uri=self.database_uri)
+        w.utxos_update()
+        wt = w.transaction_create([(w.get_key(), 190000000)])
+        self.assertFalse(wt.verified)
+        wt.sign(k.public())
+        self.assertTrue(wt.verified)
+
 
 class TestWalletMultisig(unittest.TestCase):
     database_uri = None
@@ -1132,6 +1161,13 @@ class TestWalletMultisig(unittest.TestCase):
     def setUpClass(cls):
         cls.database_uri = database_init()
         cls.database_uri_2 = database_init(DATABASE_NAME_2)
+
+    def test_wallet_multisig_import_public_key_error(self):
+        keys = [HDKey(network='bitcoinlib_test'), HDKey(network='bitcoinlib_test').public_master_multisig()]
+        w = Wallet.create('test_wallet_multisig_import_public_key_error', keys=keys, network='bitcoinlib_test',
+                          db_uri=self.database_uri)
+        self.assertRaisesRegex(WalletError, "Can only import a private key for a known public key in multisig wallets",
+                               w.import_key, HDKey(network='bitcoinlib_test').public())
 
     def test_wallet_multisig_2_wallets_private_master_plus_account_public(self):
         pk1 = 'tprv8ZgxMBicQKsPdPVdNSEeAhagkU6tUDhUQi8DcCTmJyNLUyU7svTFzXQdkYqNJDEtQ3S2wAspz3K56CMcmMsZ9eXZ2nkNq' \
@@ -2207,7 +2243,8 @@ class TestWalletTransactions(unittest.TestCase, CustomAssertions):
     def test_wallet_transaction_create_exceptions(self):
         wif = ('BC17qWy2RMw8AmwsqwTjmX2SwwSHBNA2c6KyGHs5Kghg3q6dPa4ajP1jwFBPCkoSeXWsPAiVD2iAcroVc6cJQmHrYatvi'
                'NCk5jDM83DkbPGFxbCK')
-        wlt = Wallet.create('test_wallet_transaction_create_exceptions', keys=wif, db_uri=self.database_uri)
+        wlt = Wallet.create('test_wallet_transaction_create_exceptions', keys=wif, key_path="m/change/address_index",
+                            db_uri=self.database_uri)
         wlt.utxos_update()
         self.assertRaisesRegex(WalletError, "Output array must be a list of tuples with address and amount. "
                                              "Use 'send_to' method to send to one address",
