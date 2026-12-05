@@ -73,8 +73,7 @@ class TestMnemonics(unittest.TestCase):
                          'chunk gun celery million wood kite tackle twenty story episode raccoon dutch')
         self.assertEqual(Mnemonic().to_mnemonic('28acfc94465fd2f6774759d6897ec122', add_checksum=False),
                          'action filter venture match garlic nut oven modify output dwarf wild cattle')
-        phrase = Mnemonic().to_mnemonic('00000000000000000000000000000001', add_checksum=False,
-                                        check_on_curve=False)
+        phrase = Mnemonic().to_mnemonic('00000000000000000000000000000001', add_checksum=False)
         self.assertEqual(len(phrase.split(' ')), 12)
         self.assertEqual(Mnemonic().to_entropy(phrase, includes_checksum=False).hex(),
                          '00000000000000000000000000000001')
