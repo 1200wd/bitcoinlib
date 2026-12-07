@@ -1076,7 +1076,7 @@ class TestTransactions(unittest.TestCase):
 
         # The raw serialized form must not contain the secret, its hex, or the WIF
         for secret_repr in (k.private_byte, k.private_hex.encode(),
-                            k.wif().encode()):
+                            k.wif_key().encode()):
             self.assertNotIn(secret_repr, blob)
 
         # Loaded copy must still verify from raw hex (signatures live in the tx itself)
