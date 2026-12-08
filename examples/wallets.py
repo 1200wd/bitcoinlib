@@ -55,7 +55,7 @@ nk = testnet_wallet.new_key(account_id=99, name="Address #1")
 nk2 = testnet_wallet.new_key(account_id=99, name="Address #2")
 nkc = testnet_wallet.new_key_change(account_id=99, name="Change #1")
 nkc2 = testnet_wallet.new_key_change(account_id=99, name="Change #2")
-testnet_wallet.utxos_update()
+testnet_wallet.scan()
 testnet_wallet.info(detail=3)
 
 
@@ -69,8 +69,8 @@ print(testnet_wallet.key('TestNetWallet'))
 print(testnet_wallet.key(testnet_wallet.key('TestNetWallet').key_id))
 
 print("\n=== Import Account Bitcoin Testnet key with depth 3 ===")
-accountkey = 'tprv8h4wEmfC2aSckSCYa68t8MhL7F8p9xAy322B5d6ipzY5ZWGGwksJMoajMCqd73cP4EVRygPQubgJPu9duBzPn3QV' \
-             '8Y7KbKUnaMzxnnnsSvh'
+accountkey = ('vprv9KZgcAQ3P2H9p6pekNN4G1eBhnNZmuYrQK1LU9b2hez47rzk1pw2NgXcFe2N6cCxDtojZbd1PuD2GHiRU5dULTS76'
+              'cR4RoH7T1ZNXCnycfb')
 wallet_import2 = Wallet.create(
     db_uri=test_database,
     name='Account Import',
@@ -146,7 +146,7 @@ wallet_import.utxos_update(99)
 wallet_import.info()
 utxos = wallet_import.utxos(99)
 try:
-    res = wallet_import.send_to('mxdLD8SAGS9fe2EeCXALDHcdTTbppMHp8N', 1000, 99)
+    res = wallet_import.send_to('mxdLD8SAGS9fe2EeCXALDHcdTTbppMHp8N', 1000, account_id=99)
     print("Send transaction result:")
     if res.hash:
         print("Successfully send, tx id:", res.hash)

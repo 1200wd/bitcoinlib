@@ -28,5 +28,8 @@ print(f"Transaction fee after bump #2: {t.fee}")
 
 # Raise fee with 0.1%. Raises error...:
 print("Error when raising fee with 0,1%")
-t.bumpfee(t.fee*1.001)
+try:
+    t.bumpfee(t.fee*1.001)
+except Exception as e:
+    print(f"Error: {e}")
 
