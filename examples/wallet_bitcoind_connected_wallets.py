@@ -24,7 +24,7 @@ enable_verify_wallet = False
 
 # Put connection string with format http://bitcoinlib:password@localhost:18332)
 # to Bitcoin Core node in the following file:
-bitcoind_url = open(os.path.join(os.path.expanduser('~'), ".bitcoinlib/.bitcoind_connection_string")).read()
+bitcoind_url = open(os.path.join(os.path.expanduser('~'), ".bitcoinlib/.bitcoind_connection_string_testnet")).read()
 bcc = BitcoindClient(base_url=bitcoind_url)
 lastblock = bcc.proxy.getblockcount()
 print("Connected to bitcoind, last block: " + str(lastblock))

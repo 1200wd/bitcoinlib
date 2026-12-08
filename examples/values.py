@@ -63,3 +63,10 @@ print(v.value_sat)
 print("When serializing transactions or scripts there is a bytes or hex version available")
 print(Value('12345 sat').to_bytes())
 print(Value('12345 sat').to_hex())
+
+
+print("\nCalculations or negative values are also supported")
+print(Value('100 BTC') - Value('200 BTC'))
+print(Value('10 BTC') * 5)
+print(Value('100 BTC') - 10)
+print(Value('30 sat') / 3)

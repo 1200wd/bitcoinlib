@@ -12,7 +12,8 @@ from bitcoinlib.wallets import wallet_create_or_open
 from bitcoinlib.services.services import Service
 from pprint import pprint
 
-bdc = BitcoindClient(base_url='http://rpcuser:pwd@localhost:18444')
+bitcoind_url = open(os.path.join(os.path.expanduser('~'), ".bitcoinlib/.bitcoind_connection_string_regtest")).read()
+bdc = BitcoindClient(base_url=bitcoind_url)
 
 walletname = 'regtesttestwallet'
 walletbcl = 'regtestwallet'
