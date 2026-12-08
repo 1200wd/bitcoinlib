@@ -10,6 +10,7 @@ import unittest
 from tests.test_custom import CustomAssertions
 from unittest.mock import patch
 
+
 class TestStack(unittest.TestCase):
 
     # https://en.bitcoin.it/wiki/Script
@@ -984,6 +985,7 @@ class TestScript(unittest.TestCase, CustomAssertions):
                       b'\x19\x85{]\x9f')
         self.assertEqual(Script.parse(script_str, is_locking=True).script_types, ['p2wsh'])
         self.assertEqual(Script.parse(script_str, is_locking=False).script_types, ['p2sh_p2wsh'])
+
 
 class TestScriptMPInumbers(unittest.TestCase):
 
