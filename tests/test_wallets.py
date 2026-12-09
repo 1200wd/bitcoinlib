@@ -22,6 +22,7 @@ import unittest
 import time
 from random import shuffle
 import itertools
+import tempfile
 
 try:
     import mysql.connector
@@ -1663,6 +1664,110 @@ class TestWalletMultisig(unittest.TestCase):
         w2 = wallet_create_or_open('test_wallet_multisig_password2', [pk1, pk2],
                                    cosigner_id=0, db_uri=self.database_uri)
         self.assertEqual(w1.get_key().address, w2.get_key().address)
+
+
+class TestWalletTransactionSave(unittest.TestCase):
+    """
+    A saved transaction file is passed between cosigners, or between an online and an offline wallet. It must keep
+    the signatures, but no private key material
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.database_uri = database_init()
+
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmpdir.cleanup()
+
+    def assert_saved_transaction_is_public(self, t, name, secrets):
+        filename = os.path.join(self.tmpdir.name, name)
+        t.save(filename=filename)
+        with open(filename, 'rb') as f:
+            blob = f.read()
+        self.assertFalse([s for s in secrets if s in blob], "Private key found in saved transaction file")
+        t2 = Transaction.load(filename=filename)
+        for inp in t2.inputs:
+            self.assertFalse([k for k in inp.keys if k.is_private])
+            if inp.script:
+                self.assertFalse([k for k in inp.script.keys if k is not None and k.is_private])
+                sigs = inp.signatures + inp.script.signatures
+            else:
+                sigs = inp.signatures
+            for sig in sigs:
+                self.assertIsNone(sig.secret)
+                self.assertIsNone(sig.k)
+        return t2
+
+    @staticmethod
+    def wallet_secrets(w):
+        # A multisig wallet holds its private keys in the cosigner wallets
+        secrets = []
+        for wlt in [w] + w.cosigner:
+            for wk in wlt.keys(is_private=True):
+                k = wk.key()
+                secrets += [k.private_byte, k.private_hex.encode(), k.wif_key().encode()]
+        return secrets
+
+    def test_wallet_transaction_save_multisig_partially_signed(self):
+        for witness_type in ['legacy', 'p2sh-segwit', 'segwit']:
+            with self.subTest(witness_type=witness_type):
+                keys = [HDKey(network='bitcoinlib_test', witness_type=witness_type) for _ in range(3)]
+                pubs = [k.public_master(multisig=True, witness_type=witness_type) for k in keys]
+                w1 = Wallet.create('ms-save-1-%s' % witness_type, [keys[0], pubs[1], pubs[2]], sigs_required=2,
+                                   network='bitcoinlib_test', witness_type=witness_type, cosigner_id=0,
+                                   db_uri=self.database_uri)
+                w2 = Wallet.create('ms-save-2-%s' % witness_type, [pubs[0], keys[1], pubs[2]], sigs_required=2,
+                                   network='bitcoinlib_test', witness_type=witness_type, cosigner_id=0,
+                                   db_uri=self.database_uri)
+                address = w1.get_key().address
+                self.assertEqual(address, w2.get_key().address)
+                for w in (w1, w2):
+                    w.utxo_add(address, 100000, 'b2' * 32, 0, 3)
+                t = w1.transaction_create([(HDKey(network='bitcoinlib_test').address(), 90000)], fee=10000)
+                t.sign()
+                self.assertFalse(t.verify())
+                t2 = self.assert_saved_transaction_is_public(t, 'partial.tx', self.wallet_secrets(w1))
+                self.assertEqual(len(t2.inputs[0].signatures), 1)
+                t3 = w2.transaction_import(t2)
+                t3.sign()
+                self.assertTrue(t3.verify())
+                t4 = self.assert_saved_transaction_is_public(
+                    t3, 'complete.tx', self.wallet_secrets(w1) + self.wallet_secrets(w2))
+                self.assertTrue(t4.verify())
+                self.assertEqual(t4.raw_hex(), t3.raw_hex())
+
+                # A cosigner signs a transaction it imported unsigned, e.g. one created by a watch-only wallet
+                t5 = w1.transaction_create([(HDKey(network='bitcoinlib_test').address(), 80000)], fee=20000)
+                t5 = self.assert_saved_transaction_is_public(t5, 'unsigned.tx', [])
+                t6 = w2.transaction_import(t5)
+                t6.sign()
+                self.assertEqual(len(t6.inputs[0].signatures), 1)
+                self.assert_saved_transaction_is_public(t6, 'imported-partial.tx', self.wallet_secrets(w2))
+
+    def test_wallet_transaction_save_online_offline(self):
+        for witness_type in ['legacy', 'p2sh-segwit', 'segwit']:
+            with self.subTest(witness_type=witness_type):
+                k = HDKey(network='bitcoinlib_test', witness_type=witness_type)
+                w_online = Wallet.create('online-save-%s' % witness_type, k.public_master(witness_type=witness_type),
+                                         network='bitcoinlib_test', witness_type=witness_type,
+                                         db_uri=self.database_uri)
+                w_offline = Wallet.create('offline-save-%s' % witness_type, k, network='bitcoinlib_test',
+                                          witness_type=witness_type, db_uri=self.database_uri)
+                address = w_online.get_key().address
+                self.assertEqual(address, w_offline.get_key().address)
+                for w in (w_online, w_offline):
+                    w.utxo_add(address, 100000, 'c3' * 32, 0, 3)
+                t = w_online.transaction_create([(HDKey(network='bitcoinlib_test').address(), 90000)], fee=10000)
+                t2 = self.assert_saved_transaction_is_public(t, 'unsigned.tx', [])
+                t3 = w_offline.transaction_import(t2)
+                t3.sign()
+                self.assertTrue(t3.verify())
+                t4 = self.assert_saved_transaction_is_public(t3, 'signed.tx', self.wallet_secrets(w_offline))
+                self.assertTrue(t4.verify())
+                self.assertEqual(t4.raw_hex(), t3.raw_hex())
 
 
 class TestWalletKeyImport(unittest.TestCase):

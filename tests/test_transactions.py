@@ -1082,6 +1082,29 @@ class TestTransactions(unittest.TestCase):
         # Loaded copy must still verify from raw hex (signatures live in the tx itself)
         self.assertTrue(t2.verify())
 
+    def test_transaction_save_input_script_contains_no_private_keys(self):
+        # A p2sh-segwit input keeps the parsed unlocking script, whose key and signature lists are shared with the input
+        k = HDKey(witness_type='p2sh-segwit')
+        t = Transaction(witness_type='segwit')
+        t.add_input('aa' * 32, 0, value=1500, keys=k, witness_type='p2sh-segwit')
+        t.add_output(1000, k.address())
+        t.sign(k)
+        inp = t.inputs[0]
+        t2 = Transaction(witness_type='segwit')
+        t2.add_input('aa' * 32, 0, value=1500, signatures=[inp.signatures[0]], unlocking_script=inp.unlocking_script,
+                     witnesses=inp.witnesses, witness_type='p2sh-segwit')
+        t2.add_output(1000, k.address())
+        self.assertIsNotNone(t2.inputs[0].script.signatures[0].secret)
+
+        t3 = pickle.loads(pickle.dumps(t2.public()))
+        script = t3.inputs[0].script
+        self.assertFalse([key for key in script.keys if key.is_private])
+        self.assertTrue(script.signatures)
+        for sig in script.signatures:
+            self.assertIsNone(sig.secret)
+            self.assertIsNone(sig.k)
+        self.assertEqual(t3.raw_hex(), t2.raw_hex())
+
 
 class TestTransactionsScripts(unittest.TestCase, CustomAssertions):
 
