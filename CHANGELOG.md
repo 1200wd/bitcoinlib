@@ -1,3 +1,76 @@
+# RELEASE 0.7.11 - Security / fund-safety fixes
+
+**PLEASE NOTE: This release contains security and fund-safety fixes. 
+Please update to this version as soon as possible. Read below for details.**
+
+## Security
+
+- **Saved transactions no longer contain private key material.**
+  `Transaction.save()` and `WalletTransaction.save()` serialized input keys and
+  signature secrets (private key and nonce). Saving now strips private
+  information via the new `Transaction.public()`. Exported transactions 
+  with earlier versions may contain key material; recreate them, and rotate 
+  keys whose transactions were exported and shared.
+- **BIP38 encryption: default randomness was reused within a process.** The
+  `owner_salt` and `seed` arguments of `bip38_intermediate_password` and
+  `bip38_create_new_encrypted_wif` were drawn once at import time, so multiple
+  keys created in the same session shared the same seed. Salt and seed are now
+  drawn fresh on each call. If you generated multiple BIP38 keys in a single
+  process with earlier versions, regenerate them. (#506)
+- **Checksums are validated independently of `python -O`.** Base58 checksum
+  checks in `addr_base58_to_pubkeyhash` and `bip38_create_new_encrypted_wif`
+  used `assert`, which compiled away under optimized Python. They now raise
+  `EncodingError` in all modes.
+- **Invalid extended keys are rejected.** `HDKey` no longer accepts xpub/xprv
+  strings with a failed checksum (silent acceptance previously led to wallets
+  watching addresses of mistyped keys). Importing invalid vectors from BIP32
+  test vector 5 now raises.
+- **Hardened derivation from a public key raises an error instead of deriving a
+  non-standard path.** A wallet created from a master xpub labeled its keys
+  `m/44'/0'/0'/0/0` but silently derived `m/44/0/0/0/0`. Watch-only wallets
+  should be created from the account-level xpub (`key.public_master()`).
+
+## Fixes
+
+- **BIP143 signature hash: SIGHASH_NONE and SIGHASH_SINGLE were swapped** for
+  segwit inputs, producing wrong commitments for both types. Fixed and pinned
+  against the BIP143 test vectors. (#524)
+- **BIP38 intermediate passphrases accept `sequence=0`**, the first value of
+  the documented 0–4095 range, previously rejected by a falsiness check. (#507)
+- **Mnemonic word count fixed** for `to_mnemonic(add_checksum=False)`:
+  non-checksum phrases of 16 bytes produced the wrong number of words.
+  Word count is now exact ceiling division of entropy bits by 11. (#541)
+- **`Transaction.raw()` / block parsing reject non-canonical and truncated
+  CompactSize integers** (matching Bitcoin Core), fixing a parser offset bug
+  for truncated varints. Scripts of exactly 65535 bytes round-trip correctly.
+  (#513, #516)
+- **Legacy signing supports SIGHASH_NONE, SIGHASH_SINGLE and ANYONECANPAY.**
+  `Transaction.sign()` now accepts the six standard hash types, stores them per
+  input, and computes legacy signature hashes per Bitcoin Core's rules,
+  validated against Core's `sighash.json` vectors (legacy hash coverage: 280/500
+  passing; remaining gaps — `OP_CODESEPARATOR` handling — tracked separately).
+  Fixes #402. Out-of-range SIGHASH_SINGLE is refused at signing and preserved
+  for verification (the number-1 consensus digest). (#529)
+- Fixes for the Value class
+- Correct Script.parse data length for bytes and hex
+- Fixes and updates for the ElectrumX provider
+
+## Changes
+
+- **Cosigner order no longer re-sorted at wallet creation.** Keys of a multisig
+  wallet keep the order you provide; addresses remain identical for all
+  participants because multisig scripts sort public keys at script level per
+  BIP67. The `sort_keys` parameter now controls script-level BIP67 sorting
+  only. Wallets created with earlier versions derive unchanged addresses.
+- Add SoChain provider for API v3
+
+
+Thanks to @devdavidejesus and @fametrano for the important security fixes!  
+And many thanks to @doersf for the SoChain provider update, 
+@wavebyrd for the Value fixes, @takinanton for fixes in Mnemonic and scripts and 
+@Ranjeet Gujjar.
+
+
 RELEASE 0.7.10 - Improve Blockbook, Electrum and Trezor multisig integration
 ============================================================================
 * Improved Blockbook integration
