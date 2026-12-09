@@ -9,10 +9,10 @@ a lot of resources.
 
 .. warning::
     With a standard Bitcoin node you can only retrieve block and transaction information. You can not
-    query the node for information about specific addresses. So it is not suitable to run in combination with a Bitcoinlib
-    wallet. If you would like to use Bitcoinlib wallets and not be dependent on external providers you should use a
-    `Bcoin node <manuals.setup-bcoin.html>`_, `ElectrumX <manuals.setup-electrumx.html>`_ server
-    or `Blockbook server <manuals.setup-blockbook.html>`_ server instead.
+    query the node for information about specific addresses - like utxo's and transactions.
+    So it adviced to run it in combination with a
+    `ElectrumX <manuals.setup-electrumx.html>`_ server
+    or `Blockbook server <manuals.setup-blockbook.html>`_ server.
 
 
 Bitcoin node settings

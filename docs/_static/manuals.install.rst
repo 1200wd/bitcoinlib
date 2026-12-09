@@ -180,12 +180,13 @@ You can `Add another service Provider <manuals.add-provider.html>`_ to this libr
 and write a new service provider class.
 
 To increase reliability, speed and privacy or if you use this library in a production environment it
-is advised to run your own Bcoin or Bitcoin node.
+is advised to run your own Bitcoin node in combination with a Blockbook or ElectrumX server.
 
 More setup information:
 
-* `Setup connection to Bcoin node <manuals.setup-bcoin.html>`_
-* `Setup connection to Bitcoin node <manuals.setup-bitcoind-connection.html>`_
+* `Setup connection to Blockbook node <manuals.setup-blockbook.html>`_
+* `Setup connection to ElectrumX node <manuals.setup-electrumx.html>`_
+* `Setup connection to Bitcoin Core node <manuals.setup-bitcoind-connection.html>`_
 
 Some service providers require an API key to function or allow additional requests.
 You can add this key to the provider settings file in .bitcoinlib/providers.json
