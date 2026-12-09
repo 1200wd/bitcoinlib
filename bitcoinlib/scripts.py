@@ -1046,7 +1046,9 @@ class Stack(list):
     def op_sub(self):
         if not self.is_arithmetic(2):
             return False
-        self.append(encode_num(self.pop_as_number() - self.pop_as_number()))
+        b = self.pop_as_number()
+        a = self.pop_as_number()
+        self.append(encode_num(a - b))
         return True
 
     def op_booland(self):
@@ -1096,7 +1098,9 @@ class Stack(list):
     def op_numlessthan(self):
         if not self.is_arithmetic(2):
             return False
-        if self.pop_as_number() < self.pop_as_number():
+        b = self.pop_as_number()
+        a = self.pop_as_number()
+        if a < b:
             self.append(b'\1')
         else:
             self.append(b'')
@@ -1105,7 +1109,9 @@ class Stack(list):
     def op_numgreaterthan(self):
         if not self.is_arithmetic(2):
             return False
-        if self.pop_as_number() > self.pop_as_number():
+        b = self.pop_as_number()
+        a = self.pop_as_number()
+        if a > b:
             self.append(b'\1')
         else:
             self.append(b'')
@@ -1114,7 +1120,9 @@ class Stack(list):
     def op_numlessthanorequal(self):
         if not self.is_arithmetic(2):
             return False
-        if self.pop_as_number() <= self.pop_as_number():
+        b = self.pop_as_number()
+        a = self.pop_as_number()
+        if a <= b:
             self.append(b'\1')
         else:
             self.append(b'')
@@ -1123,11 +1131,18 @@ class Stack(list):
     def op_numgreaterthanorequal(self):
         if not self.is_arithmetic(2):
             return False
-        if self.pop_as_number() >= self.pop_as_number():
+        b = self.pop_as_number()
+        a = self.pop_as_number()
+        if a >= b:
             self.append(b'\1')
         else:
             self.append(b'')
         return True
+
+    op_lessthan = op_numlessthan
+    op_greaterthan = op_numgreaterthan
+    op_lessthanorequal = op_numlessthanorequal
+    op_greaterthanorequal = op_numgreaterthanorequal
 
     def op_min(self):
         if not self.is_arithmetic(2):
@@ -1148,9 +1163,9 @@ class Stack(list):
     def op_within(self):
         if not self.is_arithmetic(3):
             return False
-        x = self.pop_as_number()
-        vmin = self.pop_as_number()
         vmax = self.pop_as_number()
+        vmin = self.pop_as_number()
+        x = self.pop_as_number()
         if vmin <= x < vmax:
             self.append(b'\1')
         else:
