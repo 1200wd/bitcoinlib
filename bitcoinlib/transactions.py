@@ -2172,6 +2172,20 @@ class Transaction(object):
                 psig.k = None  # RFC6979 nonce (with the signature, recovers the key)
                 public_sigs.append(psig)
             inp.signatures = public_sigs
+
+            # 3) The parsed input script keeps its own key and signature lists. Input.__init__ aliases Input.keys and
+            #    Input.signatures to them, so private keys passed to Input.__init__ (e.g. a p2sh-segwit input
+            #    imported by a wallet) end up here as well
+            if inp.script is not None:
+                inp.script.keys = [k.public() if k is not None and k.is_private else k for k in inp.script.keys]
+                script_sigs = []
+                for sig in inp.script.signatures:
+                    if sig is not None:
+                        sig = copy(sig)
+                        sig.secret = None
+                        sig.k = None
+                    script_sigs.append(sig)
+                inp.script.signatures = script_sigs
         return t
 
     def save(self, filename=None):
