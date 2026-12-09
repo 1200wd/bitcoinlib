@@ -63,6 +63,7 @@ Please update to this version as soon as possible. Read below for details.**
   BIP67. The `sort_keys` parameter now controls script-level BIP67 sorting
   only. Wallets created with earlier versions derive unchanged addresses.
 - Add SoChain provider for API v3
+- Added a security police, see the [security policy](SECURITY.md) for details.
 
 
 Thanks to @devdavidejesus and @fametrano for the important security fixes!  
