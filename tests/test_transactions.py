@@ -1062,6 +1062,26 @@ class TestTransactions(unittest.TestCase):
         self.assertEqual([o.lock_script for o in t.outputs], [b'ec', b'ec'])
         self.assertEqual(Input('11' * 32, 0, locking_script=b'ec').locking_script, b'ec')
 
+    def test_transaction_save_contains_no_private_keys(self):
+        # Build, fund and sign a legacy transaction with a known key
+        k = HDKey()
+        t = Transaction()
+        t.add_input('aa' * 32, 0, value=1500, keys=k)
+        t.add_output(1000, k.address())
+        t.sign(k)
+
+        t.save()
+        t2 = t.load(t.txid)
+        blob = pickle.dumps(t2)
+
+        # The raw serialized form must not contain the secret, its hex, or the WIF
+        for secret_repr in (k.private_byte, k.private_hex.encode(),
+                            k.wif_key().encode()):
+            self.assertNotIn(secret_repr, blob)
+
+        # Loaded copy must still verify from raw hex (signatures live in the tx itself)
+        self.assertTrue(t2.verify())
+
 
 class TestTransactionsScripts(unittest.TestCase, CustomAssertions):
 
