@@ -1772,6 +1772,12 @@ KIRCb9mBPBfpEZy02dvIHDw+o58MQfXkXk5EDmYmH7LCc9DLKuUrZ+1/114fyBbttIFdEL42zvr8Wxa+
                 m, s, a, nw = signed_message_parse(signed_message)
                 self.assertTrue(verify_message(m, s, a, nw))
 
+    def test_keys_message_sign_uncompressed_segwit(self):
+        import string
+        message = ''.join(random.choices(string.ascii_letters + string.digits, k=200))
+        pk = HDKey(witness_type='segwit', compressed=False)
+        self.assertRaisesRegex(BKeyError, "Cannot sign segwit message with uncompressed key", pk.sign_message, message)
+
 
 if __name__ == '__main__':
     unittest.main()

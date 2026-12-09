@@ -2463,6 +2463,8 @@ class HDKey(Key):
         """
         sig = super(HDKey, self).sign_message(message, use_rfc6979, k, hash_type, force_canonical=force_canonical)
         sig.witness_type = self.witness_type
+        if self.witness_type != 'legacy' and not self.compressed:
+            raise BKeyError("Cannot sign segwit message with uncompressed key")
         return sig
 
 
@@ -2602,7 +2604,8 @@ class Signature(object):
         :type k: int
         :param hash_type: Specific hash type, default is SIGHASH_ALL
         :type hash_type: int
-        :param prehashed: Wheter the message / txid provided was already prehashed with the Double SHA 256 for instance. Default is True if message size is 32 else False, if set to False the message will be hashed with double_sha256 by this create method.
+        :param prehashed: Whether the message / txid provided was already prehashed with the Double SHA 256 for
+        instance. Default is True if message size is 32 else False, if set to False the message will be hashed with double_sha256 by this create method.
         :type prehashed: bool
         :param force_canonical: Calculate signature with canonical s value. Default is True, needed for valid transacton signatures. Only set to False for signing messages.
         :type force_canonical: bool
@@ -2621,6 +2624,7 @@ class Signature(object):
             private = HDKey(private)
         pub_key = private.public()
         secret = private.secret
+        compressed = pub_key.compressed
 
         if not k and not use_rfc6979:
             k = random.SystemRandom().randint(1, secp256k1_n - 1)
@@ -2642,7 +2646,6 @@ class Signature(object):
 
             if int(s) > secp256k1_n // 2 and force_canonical:
                 s = secp256k1_n - int(s)
-            return Signature(r, s, message, secret, public_key=pub_key, k=k, hash_type=hash_type, network=network)
         else:
             sk = ecdsa.SigningKey.from_string(private.private_byte, curve=ecdsa.SECP256k1)
 
@@ -2655,7 +2658,8 @@ class Signature(object):
             r, s = signature_der_decode(sig_der)
             if s > secp256k1_n // 2 and force_canonical:
                 s = secp256k1_n - s
-            return Signature(r, s, message, secret, public_key=pub_key, k=k, hash_type=hash_type, network=network)
+        return Signature(r, s, message, secret, public_key=pub_key, k=k, hash_type=hash_type, network=network,
+                         compressed=compressed)
 
     def __init__(self, r, s, message=None, secret=None, signature=None, der_signature=None, public_key=None, k=None,
                  hash_type=SIGHASH_ALL, compressed=True, recid=0, witness_type=None, network=None):
