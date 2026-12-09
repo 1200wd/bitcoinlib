@@ -1057,6 +1057,26 @@ class Transaction(object):
 
         return cls.parse_bytesio(BytesIO(rawtx), strict, network, raw_bytes=rawtx)
 
+    @classmethod
+    def parse_psbt(cls, psbt, network=DEFAULT_NETWORK):
+        """
+        Parse a Partially Signed Bitcoin Transaction (PSBT, BIP174) and return its transaction. If all inputs of the
+        PSBT are finalized this is the signed transaction, otherwise the unsigned transaction with the input values
+        known to the PSBT. Use the :class:`bitcoinlib.psbt.PSBT` class to sign, combine or finalize a PSBT.
+
+        :param psbt: PSBT in base64, as hexadecimal string, as bytes or as PSBT object
+        :type psbt: str, bytes, PSBT
+        :param network: Network, leave empty for default network
+        :type network: str, Network
+
+        :return Transaction:
+        """
+        from bitcoinlib.psbt import PSBT
+
+        if not isinstance(psbt, PSBT):
+            psbt = PSBT.parse(psbt, network=network)
+        return psbt.extract() if psbt.is_final else psbt.transaction
+
     @staticmethod
     def load(txid=None, filename=None):
         """
@@ -1692,6 +1712,17 @@ class Transaction(object):
         """
 
         return self.raw(sign_id, hash_type=hash_type, witness_type=witness_type).hex()
+
+    def as_psbt(self):
+        """
+        Create a Partially Signed Bitcoin Transaction (PSBT, BIP174) for this transaction, to pass it to other
+        signers or wallets. See :func:`bitcoinlib.psbt.PSBT.from_transaction` for the information it contains.
+
+        :return PSBT:
+        """
+        from bitcoinlib.psbt import PSBT
+
+        return PSBT.from_transaction(self)
 
     def witness_data(self):
         """
