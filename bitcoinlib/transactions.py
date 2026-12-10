@@ -135,6 +135,41 @@ def transaction_update_spents(txs, address):
     return txs
 
 
+def _serialize_script_code(script):
+    """
+    Serialize the script code of the input being signed for the legacy signature hash, as Bitcoin Core's
+    SignatureHash() does: a length prefix and the script with every OP_CODESEPARATOR removed.
+
+    Opcodes are parsed, so 0xab bytes inside pushed data are kept. Like Core's GetOp(), parsing stops at a truncated
+    push and the bytes after that point are not serialized. The length prefix does not count the removed separators.
+
+    :param script: Script code
+    :type script: bytes
+
+    :return bytes:
+    """
+    pc = begin = separators = 0
+    parts = []
+    while pc < len(script):
+        opcode = script[pc]
+        pc += 1
+        if opcode <= 0x4e:  # data push: OP_0 to OP_PUSHDATA4
+            size_len = {0x4c: 1, 0x4d: 2, 0x4e: 4}.get(opcode, 0)
+            if len(script) - pc < size_len:
+                break
+            size = int.from_bytes(script[pc:pc + size_len], 'little') if size_len else opcode
+            pc += size_len
+            if len(script) - pc < size:
+                break
+            pc += size
+        elif opcode == 0xab:  # OP_CODESEPARATOR
+            parts.append(script[begin:pc - 1])
+            begin = pc
+            separators += 1
+    parts.append(script[begin:pc])
+    return int_to_varbyteint(len(script) - separators) + b''.join(parts)
+
+
 class Input(object):
     """
     Transaction Input class, used by Transaction class
@@ -1640,9 +1675,9 @@ class Transaction(object):
                 r += varstr(i.unlocking_script)
             elif sign_id == i.index_n:
                 if i.script_type == 'p2sh_multisig':
-                    r += varstr(i.redeemscript)
+                    r += _serialize_script_code(i.redeemscript)
                 else:
-                    r += varstr(i.locking_script)
+                    r += _serialize_script_code(i.locking_script)
             else:
                 r += b'\0'
             if sign_id is not None and sign_id != i.index_n and hash_type_base in [SIGHASH_NONE, SIGHASH_SINGLE]:

@@ -2009,6 +2009,59 @@ class TestTransactionsSegwit(unittest.TestCase, CustomAssertions):
         self.assertRaisesRegex(TransactionError, "SIGHASH_SINGLE needs an output", t.sign, Key(2), 1,
                                hash_type=SIGHASH_SINGLE)
 
+    def test_transaction_legacy_signature_hash_script_code(self):
+        # Vectors from Bitcoin Core's src/test/data/sighash.json with an OP_CODESEPARATOR in the script code, one per
+        # hash type rule, and with a script code that is a single 00 byte (after removing the OP_CODESEPARATOR)
+        for rawtx, script, sign_id, hash_type, sighash in [
+                ("24f24cd90132b2162f938f1c22d3ca5e7daa83515883f31a61a5177aebf99d7db6bdfc398c010000000163ffffffff01d556"
+                 "2d0100000000016300000000",
+                 '5265ac5165ac5252ab', 0, 1055129103, '5eeb03e03806cd7bfd44bbba69c30f84c2c5120df9e68cd8facc605fcfbc9693'),
+                ("b240517501334021240427adb0b413433641555424f6d24647211e3e6bfbb22a8045cbda2f000000000071bac86301127178"
+                 "02000000000000000000",
+                 '6a5165abac52656551', 0, 1790414254, '2c8be597620d95abd88f9c1cf4967c1ae3ca2309f3afec8928058c9598660e9e'),
+                ("d5c1b16f0248c60a3ddccf7ebd1b3f260360bbdf2230577d1c236891a1993725e262e1b6cb000000000363636affffffff0a"
+                 "32362cfe68d25b243a015fc9aa172ea9c6b087c9e231474bb01824fd6bd8bc0300000005ab52ab516affffffff0420d9a702"
+                 "00000000045152656a45765d0000000000055252536a5277bad100000000000252ab3f3f3803000000000463acac52000000"
+                 "00",
+                 '52636a52ab65', 1, 1305123906, '978dc178ecd03d403b048213d904653979d11c51730381c96c4208e3ea24243a'),
+                ("25ee54ef0187387564bb86e0af96baec54289ca8d15e81a507a2ed6668dc92683111dfb7a50100000004005263634cecf17d"
+                 "0429aa4d000000000007636a6aabab5263daa75601000000000251ab4df70a01000000000151980a890400000000065253ac"
+                 "6a006377fd24e3",
+                 '65ab', 0, 797877378, '069f38fd5d47abff46f04ee3ae27db03275e9aa4737fa0d2f5394779f9654845'),
+                ("5c45d09801bb4d8e7679d857b86b97697472d514f8b76d862460e7421e8617b15a2df217c6010000000863acacab6565006a"
+                 "ffffffff01156dbc03000000000952ac63516551ac6aac00000000",
+                 '6aabac', 0, 1310125891, '270445ab77258ced2e5e22a6d0d8c36ac7c30fff9beefa4b3e981867b03fa0ad'),
+                ("009046a1023f266d0113556d604931374d7932b4d6a7952d08fbd9c9b87cbd83f4f4c178b4030000000452ac526346e73b43"
+                 "8c4516c60edd5488023131f07acb5f9ea1540b3e84de92f4e3c432289781ea4900000000046500655357dfd6da02baef9101"
+                 "00000000026a007d101703000000000800516500abacac5100000000",
+                 '6aab6553ac', 0, -802456605, 'f8757fbb4448ca34e0cd41b997685b37238d331e70316659a9cc9087d116169d'),
+                ("718662be026e1dcf672869ac658fd0c87d6835cfbb34bd854c44e577d5708a7faecda96e260300000004526a636a48949307"
+                 "3353b678549adc7640281b9cbcb225037f84007c57e55b874366bb7b0fa03bdc00000000095165ababac65ac00008ab7f2a8"
+                 "02eaa53d000000000007acac516aac526ae92f380100000000056aac00536500000000",
+                 'ab00', 1, 43296088, '2d642ceee910abff0af2116af75b2e117ffb7469b2f19ad8fef08f558416d8f7'),
+                ("156ebc8202065d0b114984ee98c097600c75c859bfee13af75dc93f57c313a877efb09f230010000000463536a51ffffffff"
+                 "81114e8a697be3ead948b43b5005770dd87ffb1d5ccd4089fa6c8b33d3029e9c03000000066a5251656351ffffffff01a87f"
+                 "140000000000050000ac51ac00000000",
+                 '00', 0, -362221092, 'a903c84d8c5e71134d1ab6dc1e21ac307c4c1a32c90c90f556f257b8a0ec1bf5'),
+                ]:
+            for script_type in ['sig_pubkey', 'p2sh_multisig']:
+                t = Transaction.parse_hex(rawtx, strict=False)
+                for i in t.inputs:
+                    i.script_type = script_type
+                t.inputs[sign_id].locking_script = t.inputs[sign_id].redeemscript = bytes.fromhex(script)
+                self.assertEqual(t.signature_hash(sign_id, hash_type & 0xffffffff, 'legacy')[::-1].hex(), sighash)
+
+    def test_transaction_serialize_script_code(self):
+        # Like Bitcoin Core's SerializeScriptCode: OP_CODESEPARATOR opcodes are removed, a 0xab byte inside pushed
+        # data is kept, and a malformed push ends the walk (the length still counts the remaining bytes)
+        from bitcoinlib.transactions import _serialize_script_code
+        for script, expected in [('', '00'), ('00', '0100'), ('ab', '00'), ('51abab52', '025152'),
+                                 ('02ab51ab', '0302ab51'), ('ab0501', '0205'), ('4c02ab', '034c02'),
+                                 ('ab514d01', '03514d'), ('ab4c00', '024c00'), ('ab01ab', '0201ab'),
+                                 ('4d0001ab', '044d0001'), ('4d0100abab', '044d0100ab'),
+                                 ('4e01000000abab', '064e01000000ab'), ('4fab', '014f')]:
+            self.assertEqual(_serialize_script_code(bytes.fromhex(script)).hex(), expected)
+
     def test_transaction_sign_hash_types(self):
         keys = [HDKey(bytes([i + 1]) * 32, network='testnet') for i in range(3)]
         for hash_type in [SIGHASH_ALL, SIGHASH_NONE, SIGHASH_SINGLE, SIGHASH_ALL | SIGHASH_ANYONECANPAY,
