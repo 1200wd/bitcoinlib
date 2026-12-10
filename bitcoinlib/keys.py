@@ -310,10 +310,13 @@ def deserialize_address(address, encoding=None, network=None):
             prefix = address[:address.rfind('1')].lower()
             networks = network_by_value('prefix_bech32', prefix)
             witness_type = 'segwit' if not witver else 'taproot'
-            if len(public_key_hash) == 20:
-                script_type = 'p2wpkh'
+            if not witver:
+                script_type = 'p2wpkh' if len(public_key_hash) == 20 else 'p2wsh'
+            elif witver == 1 and len(public_key_hash) == 32:
+                script_type = 'p2tr'
             else:
-                script_type = 'p2wsh' if not witver else 'p2tr'
+                # No spending rules are defined for other witness versions and program lengths
+                script_type = 'unknown'
             return {
                 'address': address,
                 'encoding': 'bech32',
@@ -804,8 +807,9 @@ class Address(object):
         script_type = addr_dict['script_type']
         witness_type = addr_dict['witness_type']
         return Address(hashed_data=public_key_hash_bytes, prefix=prefix, script_type=script_type,
-                       witness_type=witness_type, compressed=compressed, encoding=addr_dict['encoding'], depth=depth,
-                       change=change, address_index=address_index, network=network, network_overrides=network_overrides)
+                       witness_type=witness_type, compressed=compressed, encoding=addr_dict['encoding'],
+                       witver=addr_dict['witver'] or 0, depth=depth, change=change, address_index=address_index,
+                       network=network, network_overrides=network_overrides)
 
     def __init__(self, data='', hashed_data='', prefix=None, script_type=None,
                  compressed=None, encoding=None, witness_type=None, witver=0, depth=None, change=None,
@@ -847,7 +851,7 @@ class Address(object):
         self.script_type = script_type
         self.encoding = encoding
         self.compressed = compressed
-        self.witver = witver
+        self.witver = 1 if self.script_type == 'p2tr' and not witver else witver
         if witness_type is None:
             if self.script_type in ['p2wpkh', 'p2wsh']:
                 witness_type = 'segwit'
@@ -855,7 +859,6 @@ class Address(object):
                 witness_type = 'p2sh-segwit'
             elif self.script_type == 'p2tr':
                 witness_type = 'taproot'
-                self.witver = 1 if self.witver == 0 else self.witver
             elif self.encoding == 'base58':
                 witness_type = 'legacy'
             else:
