@@ -669,6 +669,14 @@ class TestHDKeysChildKeyDerivation(unittest.TestCase):
         self.assertEqual(k.child_public(0x7fffffff).public_hex,
                          self.k.child_private(0x7fffffff).public_hex)
 
+    def test_hdkey_key_for_path_public_hardened_error(self):
+        k = self.k.public()
+        self.assertRaisesRegex(BKeyError, "Cannot derive hardened key from public key", k.key_for_path, "M/0'")
+        self.assertRaisesRegex(BKeyError, "Cannot derive hardened key from public key", k.key_for_path, "m/0/1'")
+        self.assertRaisesRegex(BKeyError, "Cannot derive hardened key from public key", self.k.key_for_path,
+                               "M/0H")
+        self.assertEqual(k.key_for_path("M/0/1").public_hex, self.k.key_for_path("m/0/1").public_hex)
+
     def test_hdkey_derive_from_public_error(self):
         k = HDKey().public()
         self.assertRaisesRegex(BKeyError, "Need a private key to create child private key", k.child_private)
