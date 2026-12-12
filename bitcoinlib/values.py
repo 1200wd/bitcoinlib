@@ -21,6 +21,11 @@
 from bitcoinlib.networks import *
 from bitcoinlib.config.config import NETWORK_DENOMINATORS
 
+# Match longer prefixes such as 'da' before 'd' and 'msat' before 'm'.
+_DENOMINATOR_PREFIXES = sorted(
+    ((den, symb) for den, symb in NETWORK_DENOMINATORS.items() if symb),
+    key=lambda pair: len(pair[1]), reverse=True)
+
 
 def value_to_satoshi(value, network=None):
     """
@@ -164,8 +169,8 @@ class Value:
                     self.network = Network(network_names[0])
                 self.currency = cur_code
             else:
-                for den, symb in NETWORK_DENOMINATORS.items():
-                    if len(symb) and cur_code[:len(symb)] == symb:
+                for den, symb in _DENOMINATOR_PREFIXES:
+                    if cur_code.startswith(symb):
                         cur_code = cur_code[len(symb):]
                         network_names = [n for n in NETWORK_DEFINITIONS if
                                          NETWORK_DEFINITIONS[n]['currency_code'].upper() == cur_code.upper()]
@@ -331,9 +336,10 @@ class Value:
                     if 1 <= value_abs / den < 1000:
                         denominator = den
         elif isinstance(denominator, str):
-            dens = [den for den, symb in NETWORK_DENOMINATORS.items() if symb == denominator[:len(symb)] and len(symb)]
+            dens = [den for den, symb in _DENOMINATOR_PREFIXES if denominator.startswith(symb)]
             if len(dens) > 1:
-                dens = [den for den, symb in NETWORK_DENOMINATORS.items() if symb == denominator]
+                dens = [den for den in dens if denominator[len(NETWORK_DENOMINATORS[den]):].upper()
+                        in ('', self.network.currency_code.upper())]
             if dens:
                 denominator = dens[0]
         if denominator in NETWORK_DENOMINATORS:
