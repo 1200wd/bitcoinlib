@@ -127,7 +127,8 @@ class BcoinClient(BaseClient):
         return self._parse_transaction(tx)
 
     def gettransactions(self, address, after_txid='', limit=MAX_TRANSACTIONS):
-        assert(limit > 0)
+        if limit <= 0:
+            raise ValueError("Transaction limit must be positive")
         txs = []
         while True:
             variables = {'limit': 100, 'after': after_txid}

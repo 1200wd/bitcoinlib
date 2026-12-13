@@ -43,7 +43,8 @@ class Benchmark:
             k2 = Key(bip38_key, password='satoshi')
         else:
             k2 = Key(bip38_key, passphrase='satoshi')
-        assert(k.wif() == k2.wif())
+        if k.wif() != k2.wif():
+            raise ValueError("BIP38 key encryption round-trip failed")
 
     @staticmethod
     def benchmark_create_key():
@@ -61,8 +62,10 @@ class Benchmark:
         pk = random.randint(0, 10 ** 4000)
         large_b58 = change_base(pk, 10, 58, 6000)
         large_b32 = change_base(pk, 10, 32, 7000)
-        assert(change_base(large_b58, 58, 10) == pk)
-        assert(change_base(large_b32, 32, 10) == pk)
+        if change_base(large_b58, 58, 10) != pk:
+            raise ValueError("Base58 round-trip failed")
+        if change_base(large_b32, 32, 10) != pk:
+            raise ValueError("Base32 round-trip failed")
 
     @staticmethod
     def benchmark_mnemonic():
@@ -82,7 +85,8 @@ class Benchmark:
                 t = Transaction.import_raw(raw_hex)
             t.inputs[0].value = 485636658
             t.verify()
-            assert(t.verified is True)
+            if t.verified is not True:
+                raise ValueError("Transaction verification failed")
 
     @staticmethod
     def benchmark_wallets_multisig():
@@ -111,7 +115,8 @@ class Benchmark:
             co_id = random.choice(key_pool)
             t.sign(key_list[co_id])
             key_pool.remove(co_id)
-        assert(t.verify() is True)
+        if t.verify() is not True:
+            raise ValueError("Multisig transaction verification failed")
 
     @staticmethod
     def benchmark_wallets_large():

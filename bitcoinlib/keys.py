@@ -694,7 +694,8 @@ def bip38_create_new_encrypted_wif(intermediate_passphrase, compressed=True, see
     check = intermediate_password_bytes[-4:]
     intermediate_decode = intermediate_password_bytes[:-4]
     checksum = double_sha256(intermediate_decode)[0:4]
-    assert (check == checksum), "Invalid address, checksum incorrect"
+    if check != checksum:
+        raise BKeyError("Invalid BIP38 intermediate passphrase checksum")
     if len(intermediate_decode) != 49:
         raise ValueError(f"Invalid intermediate passphrase length (expected: 49, got: {len(intermediate_decode)})")
 
@@ -1053,7 +1054,8 @@ class Key(object):
             import_key = random.SystemRandom().randint(1, secp256k1_n - 1)
             self.key_format = 'decimal'
             networks_extracted = network
-            assert is_private is True or is_private is None
+            if is_private is not True and is_private is not None:
+                raise BKeyError("Generated keys must be private")
             self.is_private = True  # Ignore provided attribute
         else:
             try:
@@ -1226,48 +1228,78 @@ class Key(object):
 
     def __add__(self, other):
         """
-        Scalar addition over secp256k1 order of 2 keys secrets. Returns a new private key with network and compressed
-        attributes from first key.
+        Scalar addition over secp256k1 order of 2 key secrets or an integer scalar. Returns a new private key with
+        network and compressed attributes from first key.
 
-        :param other: Private Key class
-        :type other: Key
+        :param other: Private Key or integer scalar
+        :type other: Key, int
 
         :return: Key
         """
-        assert self.is_private
-        assert isinstance(other, Key)
-        assert other.is_private
-        return Key((self.secret + other.secret) % secp256k1_n, self.network, self.compressed)
+        if not self.is_private:
+            raise BKeyError("Key addition requires a private key")
+        if isinstance(other, Key):
+            if not other.is_private:
+                raise BKeyError("Key addition requires a private key operand")
+            other_secret = other.secret
+        elif isinstance(other, int) and not isinstance(other, bool):
+            other_secret = other
+        else:
+            raise TypeError("Key addition operand must be a Key or integer")
+        secret = (self.secret + other_secret) % secp256k1_n
+        if not secret:
+            raise BKeyError("Key addition resulted in a zero private key")
+        return Key(secret, self.network, self.compressed)
 
     def __sub__(self, other):
         """
-        Scalar substraction over secp256k1 order of 2 keys secrets. Returns a new private key with network and
-        compressed attributes from first key.
+        Scalar subtraction over secp256k1 order of 2 key secrets or an integer scalar. Returns a new private key with
+        network and compressed attributes from first key.
 
-        :param other: Private Key class
-        :type other: Key
+        :param other: Private Key or integer scalar
+        :type other: Key, int
 
         :return: Key
         """
-        assert self.is_private
-        assert isinstance(other, Key)
-        assert other.is_private
-        return Key((self.secret - other.secret) % secp256k1_n, self.network, self.compressed)
+        if not self.is_private:
+            raise BKeyError("Key subtraction requires a private key")
+        if isinstance(other, Key):
+            if not other.is_private:
+                raise BKeyError("Key subtraction requires a private key operand")
+            other_secret = other.secret
+        elif isinstance(other, int) and not isinstance(other, bool):
+            other_secret = other
+        else:
+            raise TypeError("Key subtraction operand must be a Key or integer")
+        secret = (self.secret - other_secret) % secp256k1_n
+        if not secret:
+            raise BKeyError("Key subtraction resulted in a zero private key")
+        return Key(secret, self.network, self.compressed)
 
     def __mul__(self, other):
         """
-        Scalar multiplication over secp256k1 order of 2 keys secrets. Returns a new private key with network and
-        compressed attributes from first key.
+        Scalar multiplication over secp256k1 order of a key secret and an integer scalar or key secret. Returns a new
+        private key with network and compressed attributes from this key.
 
-        :param other: Private Key class
-        :type other: Key
+        :param other: Private Key or integer scalar
+        :type other: Key, int
 
         :return: Key
         """
-        assert isinstance(other, Key)
-        assert self.secret
-        assert other.is_private
-        return Key((self.secret * other.secret) % secp256k1_n, self.network, self.compressed)
+        if not self.is_private:
+            raise BKeyError("Key multiplication requires a private key")
+        if isinstance(other, Key):
+            if not other.is_private:
+                raise BKeyError("Key multiplication requires a private key operand")
+            other_secret = other.secret
+        elif isinstance(other, int) and not isinstance(other, bool):
+            other_secret = other
+        else:
+            raise TypeError("Key multiplication operand must be a Key or integer")
+        secret = (self.secret * other_secret) % secp256k1_n
+        if not secret:
+            raise BKeyError("Key multiplication resulted in a zero private key")
+        return Key(secret, self.network, self.compressed)
 
     def __rmul__(self, other):
         return self * other

@@ -1552,7 +1552,8 @@ class Transaction(object):
 
         :return bytes: Segwit transaction signature
         """
-        assert (self.witness_type == 'segwit')
+        if self.witness_type != 'segwit':
+            raise TransactionError("Segwit signatures are not supported for witness type %s" % self.witness_type)
         prevouts_serialized = b''
         sequence_serialized = b''
         outputs_serialized = b''

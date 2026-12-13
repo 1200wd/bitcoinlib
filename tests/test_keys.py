@@ -72,6 +72,45 @@ class TestKeyClasses(unittest.TestCase):
         self.assertEqual((ka * kb).secret, secret_a_mul_b)
         self.assertEqual((kb * ka).secret, secret_a_mul_b)
 
+    def test_key_arithmetic_integer_scalars(self):
+        key = Key(5, network='testnet', compressed=False)
+        results = [key + 2, key + (secp256k1_n + 2), key - (-2), key * -2, -2 * key]
+
+        self.assertEqual(results[0].secret, 7)
+        self.assertEqual(results[1].secret, 7)
+        self.assertEqual(results[2].secret, 7)
+        self.assertEqual(results[3].secret, secp256k1_n - 10)
+        self.assertEqual(results[4].secret, secp256k1_n - 10)
+        for result in results:
+            self.assertEqual(result.network.name, 'testnet')
+            self.assertFalse(result.compressed)
+
+    def test_key_arithmetic_rejects_invalid_operands_and_zero_results(self):
+        key = Key(5)
+        public_key = key.public()
+
+        operations = (
+            ('addition', lambda left, right: left + right),
+            ('subtraction', lambda left, right: left - right),
+            ('multiplication', lambda left, right: left * right),
+        )
+        zero_operands = (secp256k1_n - 5, 5, secp256k1_n)
+        for (name, operation), zero_operand in zip(operations, zero_operands):
+            print(name, zero_operand)
+            with self.subTest(operation=name, case='zero result'):
+                with self.assertRaisesRegex(BKeyError, 'zero private key'):
+                    operation(key, zero_operand)
+            with self.subTest(operation=name, case='public self'):
+                with self.assertRaises(BKeyError):
+                    operation(public_key, 1)
+            with self.subTest(operation=name, case='public key operand'):
+                with self.assertRaises(BKeyError):
+                    operation(key, public_key)
+            for operand in (None, 1.5, True):
+                with self.subTest(operation=name, case='invalid operand', operand=operand):
+                    with self.assertRaises(TypeError):
+                        operation(key, operand)
+
     def test_keys_proof_distributivity_of_scalar_operations(self):
         # Proof: (a - b) * c == a * c - b * c over SECP256k1
         ka = HDKey()

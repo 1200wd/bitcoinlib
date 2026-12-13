@@ -464,8 +464,10 @@ class WalletKey(object):
             self._dbkey = wk
             self._hdkey_object = hdkey_object
             if hdkey_object and isinstance(hdkey_object, HDKey):
-                assert not wk.public or wk.public == hdkey_object.public_byte
-                assert not wk.private or wk.private == hdkey_object.private_byte
+                if wk.public and wk.public != hdkey_object.public_byte:
+                    raise WalletError("Stored public key does not match provided key")
+                if wk.private and wk.private != hdkey_object.private_byte:
+                    raise WalletError("Stored private key does not match provided key")
                 self._hdkey_object = hdkey_object
             self.key_id = key_id
             self._name = wk.name
@@ -507,8 +509,10 @@ class WalletKey(object):
                         self.keys_private.append(kc.child_key.private)
             else:
                 if hdkey_object and isinstance(hdkey_object, HDKey):
-                    assert not wk.public or wk.public == hdkey_object.public_byte
-                    assert not wk.private or wk.private == hdkey_object.private_byte
+                    if wk.public and wk.public != hdkey_object.public_byte:
+                        raise WalletError("Stored public key does not match provided key")
+                    if wk.private and wk.private != hdkey_object.private_byte:
+                        raise WalletError("Stored private key does not match provided key")
                     self._hdkey_object = hdkey_object
                 elif self.wif:
                     self._hdkey_object = HDKey.from_wif(self.wif, network=self.network_name,
@@ -671,7 +675,8 @@ class WalletTransaction(Transaction):
         :type kwargs: kwargs
         """
 
-        assert isinstance(hdwallet, Wallet)
+        if not isinstance(hdwallet, Wallet):
+            raise WalletError("WalletTransaction requires a Wallet instance")
         self.hdwallet = hdwallet
         self.pushed = False
         self.error = None
@@ -937,7 +942,8 @@ class WalletTransaction(Transaction):
             db_tx.locktime = self.locktime
             self.hdwallet._commit()
 
-        assert txidn
+        if not txidn:
+            raise WalletError("Transaction could not be stored: database returned no transaction ID")
         for ti in self.inputs:
             tx_key = sess.query(DbKey).filter_by(wallet_id=self.hdwallet.wallet_id, address=ti.address).scalar()
             key_id = None
