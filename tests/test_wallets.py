@@ -600,7 +600,7 @@ class TestWalletKeys(unittest.TestCase):
         key_invalid = HDKey(witness_type='segwit', network='testnet')
         wallet_create_or_open('my-awesome-wallet55', keys=key_correct, witness_type='segwit', network='testnet',
                                   db_uri=self.database_uri)
-        self.assertRaisesRegex(AssertionError, '', Wallet, 'my-awesome-wallet55', main_key_object=key_invalid,
+        self.assertRaisesRegex(WalletError, 'private key does not match', Wallet, 'my-awesome-wallet55', main_key_object=key_invalid,
                                 db_uri=self.database_uri)
 
     def test_wallet_single_key(self):

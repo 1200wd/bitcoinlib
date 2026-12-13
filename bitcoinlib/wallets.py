@@ -464,10 +464,10 @@ class WalletKey(object):
             self._dbkey = wk
             self._hdkey_object = hdkey_object
             if hdkey_object and isinstance(hdkey_object, HDKey):
-                if wk.public and wk.public != hdkey_object.public_byte:
-                    raise WalletError("Stored public key does not match provided key")
                 if wk.private and wk.private != hdkey_object.private_byte:
                     raise WalletError("Stored private key does not match provided key")
+                if wk.public and wk.public != hdkey_object.public_byte:
+                    raise WalletError("Stored public key does not match provided key")
                 self._hdkey_object = hdkey_object
             self.key_id = key_id
             self._name = wk.name
