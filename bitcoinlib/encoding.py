@@ -1063,16 +1063,14 @@ class Quantity:
         # Metric prefixes according to BIPM, the International System of Units (SI) in 10**3 steps
         self.prefix_list = list('yzafpnμm1kMGTPEZY')
         self.base = self.prefix_list.index('1')
-        assert value >= 0
-
         self.absolute = value
         self.units = units
         self.precision = precision
-        while value != 0 and (value < 1 or value > 1000) and 0 < self.base < len(self.prefix_list)-1:
-            if value > 1000:
+        while value != 0 and (abs(value) < 1 or abs(value) > 1000) and 0 < self.base < len(self.prefix_list)-1:
+            if abs(value) > 1000:
                 self.base += 1
                 value /= 1000.0
-            elif value < 1000:
+            elif abs(value) < 1:
                 self.base -= 1
                 value *= 1000.0
         self.value = value
