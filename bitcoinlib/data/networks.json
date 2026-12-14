@@ -25,8 +25,8 @@
       ["2FFFBA00", "BC1A", "private", true,  "segwit",      "p2wsh"]
     ],
     "bip44_cointype": 9999999,
-    "denominator": 0.00000001,
-    "dust_amount": 1000,
+    "denominator": 0.000001,
+    "dust_amount": 10000,
     "fee_default": 10000,
     "fee_min": 1000,
     "fee_max": 1000000,
@@ -58,8 +58,8 @@
       ["02AA7A99", "Zprv", "private", true,  "segwit",      "p2wsh"]
     ],
     "bip44_cointype": 0,
-    "denominator": 0.00000001,
-    "dust_amount": 1000,
+    "denominator": 0.000001,
+    "dust_amount": 10000,
     "fee_default": null,
     "fee_min": 1000,
     "fee_max": 1000000,
@@ -91,8 +91,8 @@
       ["02575048", "Vprv", "private", true,  "segwit",      "p2wsh"]
     ],
     "bip44_cointype": 1,
-    "denominator": 0.00000001,
-    "dust_amount": 1000,
+    "denominator": 0.000001,
+    "dust_amount": 10000,
     "fee_default": 10000,
     "fee_min": 1000,
     "fee_max": 2000000,
@@ -124,8 +124,8 @@
       ["02575048", "Vprv", "private", true,  "segwit",      "p2wsh"]
     ],
     "bip44_cointype": 1,
-    "denominator": 0.00000001,
-    "dust_amount": 1000,
+    "denominator": 0.000001,
+    "dust_amount": 10000,
     "fee_default": 10000,
     "fee_min": 1000,
     "fee_max": 2000000,
@@ -157,8 +157,8 @@
       ["02575048", "Vprv", "private", true,  "segwit",      "p2wsh"]
     ],
     "bip44_cointype": 1,
-    "denominator": 0.00000001,
-    "dust_amount": 1000,
+    "denominator": 0.000001,
+    "dust_amount": 10000,
     "fee_default": 10000,
     "fee_min": 1000,
     "fee_max": 2000000,
@@ -190,8 +190,8 @@
       ["02AA7A99", "Zprv", "private", true,  "segwit",      "p2wsh"]
     ],
     "bip44_cointype": 0,
-    "denominator": 0.00000001,
-    "dust_amount": 1000,
+    "denominator": 0.000001,
+    "dust_amount": 10000,
     "fee_default": null,
     "fee_min": 1000,
     "fee_max": 1000000,
@@ -223,8 +223,8 @@
       ["01B26792", "Mtpv", "private", true,  "segwit",      "p2wsh"]
     ],
     "bip44_cointype": 2,
-    "denominator": 0.00000001,
-    "dust_amount": 1000,
+    "denominator": 0.000001,
+    "dust_amount": 10000,
     "fee_default": 50000,
     "fee_min": 1000,
     "fee_max": 1000000,
@@ -256,8 +256,8 @@
       ["01B26792", "Mtpv", "private", true,  "segwit",      "p2wsh"]
     ],
     "bip44_cointype": 2,
-    "denominator": 0.00000001,
-    "dust_amount": 1000,
+    "denominator": 0.000001,
+    "dust_amount": 10000,
     "fee_default": 50000,
     "fee_min": 1000,
     "fee_max": 1000000,
@@ -289,8 +289,8 @@
       ["0436EF7D", "ttpv", "private", true,  "segwit",      "p2wsh"]
     ],
     "bip44_cointype": 1,
-    "denominator": 0.00000001,
-    "dust_amount": 1000,
+    "denominator": 0.000001,
+    "dust_amount": 10000,
     "fee_default": 50000,
     "fee_min": 1000,
     "fee_max": 1000000,
@@ -314,8 +314,8 @@
       ["0488ADE4", "xprv", "private", true,  "legacy",      "p2sh"]
     ],
     "bip44_cointype": 3,
-    "denominator": 0.00000001,
-    "dust_amount": 1000,
+    "denominator": 0.000001,
+    "dust_amount": 10000,
     "fee_default": 200000000,
     "fee_min":     1000000,
     "fee_max":   10000000000,
@@ -339,11 +339,11 @@
       ["04358394", "tprv", "private", true,  "legacy",      "p2sh"]
     ],
     "bip44_cointype": 1,
-    "denominator": 0.00000001,
-    "dust_amount": 1000,
+    "denominator": 0.000001,
+    "dust_amount": 10000,
     "fee_default": 100000000,
     "fee_min": 1000000,
-    "fee_max": 10000000000,
+    "fee_max": 1000000,
     "priority": 6
   },
   "triangles": {
@@ -363,11 +363,11 @@
       ["0488ADE4", "xprv", "private", true,  "legacy",      "p2sh"]
     ],
     "bip44_cointype": 2223,
-    "denominator": 0.00000001,
+    "denominator": 0.000001,
     "dust_amount": 10000,
-    "fee_default": 10000000,
-    "fee_min": 10000,
-    "fee_max": 1000000000,
+    "fee_default": 100,
+    "fee_min": 100,
+    "fee_max": 1000000,
     "priority": 6
   }
 }
