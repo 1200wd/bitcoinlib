@@ -1,3 +1,14 @@
+# RELEASE 0.8.0 - UNRELEASED
+
+Correction: a previous version of these release notes listed #549 as included in 0.7.11. 
+It was not included in this release and will ship in the next version.
+
+- **Hardened derivation from a public key raises an error instead of deriving a
+  non-standard path.** A wallet created from a master xpub labeled its keys
+  `m/44'/0'/0'/0/0` but silently derived `m/44/0/0/0/0`. Watch-only wallets
+  should be created from the account-level xpub (`key.public_master()`). (#549)
+
+
 # RELEASE 0.7.11 - Security / fund-safety fixes
 
 **PLEASE NOTE: This release contains security and fund-safety fixes. 
@@ -25,10 +36,7 @@ Please update to this version as soon as possible. Read below for details.**
   strings with a failed checksum (silent acceptance previously led to wallets
   watching addresses of mistyped keys). Importing invalid vectors from BIP32
   test vector 5 now raises.
-- **Hardened derivation from a public key raises an error instead of deriving a
-  non-standard path.** A wallet created from a master xpub labeled its keys
-  `m/44'/0'/0'/0/0` but silently derived `m/44/0/0/0/0`. Watch-only wallets
-  should be created from the account-level xpub (`key.public_master()`).
+
 
 ## Fixes
 
