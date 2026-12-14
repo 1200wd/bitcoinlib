@@ -345,5 +345,55 @@
     "fee_min": 1000000,
     "fee_max": 10000000000,
     "priority": 6
+  },
+  "maza":
+  {
+    "description": "MazaCoin",
+    "currency_name": "mazacoin",
+    "currency_name_plural": "mazacoins",
+    "currency_symbol": "MAZA",
+    "currency_code": "MAZA",
+    "prefix_address": "32",
+    "prefix_address_p2sh": "09",
+    "prefix_bech32": "maza",
+    "prefix_wif": "E0",
+    "prefixes_wif": [
+      ["0488B21E", "xpub", "public",  false, "legacy",      "p2pkh"],
+      ["0488B21E", "xpub", "public",  true,  "legacy",      "p2sh"],
+      ["0488ADE4", "xprv", "private", false, "legacy",      "p2pkh"],
+      ["0488ADE4", "xprv", "private", true,  "legacy",      "p2sh"]
+    ],
+    "bip44_cointype": 13,
+    "denominator": 0.00000001,
+    "dust_amount": 546,
+    "fee_default": 10000,
+    "fee_min": 1000,
+    "fee_max": 1000000,
+    "priority": 10
+  },
+  "maza_testnet":
+  {
+    "description": "MazaCoin Testnet Network",
+    "currency_name": "test-mazacoin",
+    "currency_name_plural": "test-mazacoins",
+    "currency_symbol": "TMAZA",
+    "currency_code": "tMAZA",
+    "prefix_address": "58",
+    "prefix_address_p2sh": "BC",
+    "prefix_bech32": "tmaza",
+    "prefix_wif": "EF",
+    "prefixes_wif": [
+      ["043587CF", "tpub", "public",  false, "legacy",      "p2pkh"],
+      ["043587CF", "tpub", "public",  true,  "legacy",      "p2sh"],
+      ["04358394", "tprv", "private", false, "legacy",      "p2pkh"],
+      ["04358394", "tprv", "private", true,  "legacy",      "p2sh"]
+    ],
+    "bip44_cointype": 1,
+    "denominator": 0.00000001,
+    "dust_amount": 546,
+    "fee_default": 10000,
+    "fee_min": 1000,
+    "fee_max": 1000000,
+    "priority": 6
   }
 }
