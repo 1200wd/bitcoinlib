@@ -831,7 +831,10 @@ class WalletTransaction(Transaction):
                 priv_key_list_arg.append((None, priv_key))
                 if key_paths and priv_key.depth == 0 and priv_key.key_type != "single":
                     for key_path in key_paths:
-                        priv_key_list_arg.append((key_path, priv_key.key_for_path(key_path)))
+                        # A public key cannot derive hardened levels, skip these key paths
+                        if priv_key.is_private or not [x for x in key_path.split('/') if x[-1:] == "'" or
+                                                       (x[-1:] in "HhPp" and x[:-1].isdigit())]:
+                            priv_key_list_arg.append((key_path, priv_key.key_for_path(key_path)))
         for ti in self.inputs:
             priv_key_list = []
             for (key_path, priv_key) in priv_key_list_arg:
@@ -1288,7 +1291,7 @@ class Wallet(object):
         argument if it is different than len(keys)
 
         >>> if wallet_delete_if_exists('create_legacy_multisig_wallet_test'): pass
-        >>> w = Wallet.create('create_legacy_multisig_wallet_test', keys=[HDKey(), HDKey().public()])
+        >>> w = Wallet.create('create_legacy_multisig_wallet_test', keys=[HDKey(), HDKey().public_master_multisig()])
 
         To create a native segwit wallet, use the option witness_type = 'segwit' and for old style addresses and p2sh
         embedded segwit script us 'ps2h-segwit' as witness_type.
@@ -1468,6 +1471,17 @@ class Wallet(object):
             if hdkey_list[cosigner_id].key_type == 'single':
                 key_paths[cosigner_id] = 'm'
             main_key_path = key_paths[cosigner_id]
+
+        # A hardened level cannot be derived from a public key. Check this before anything is stored in the database
+        for hk, kp in zip(hdkey_list, key_paths):
+            if scheme == 'bip32' and isinstance(hk, HDKey) and not hk.is_private and hk.key_type != 'single' and \
+                    hk.depth == 0:
+                kp = kp if isinstance(kp, list) else kp.split('/')
+                if [x for x in kp if x[-1:] == "'" or (x[-1:] in "HhPp" and x[:-1].isdigit())]:
+                    raise WalletError("Cannot derive hardened levels of key path %s from a public master key. Use a "
+                                      "private key, or the public key at the last hardened level of the key path, "
+                                      "such as the output of public_master() or public_master_multisig()" %
+                                      '/'.join(kp))
 
         hdpm = cls._create(name, key, owner=owner, network=network, account_id=account_id, purpose=purpose,
                            scheme=scheme, parent_id=None, sort_keys=sort_keys, witness_type=witness_type,
@@ -1853,12 +1867,13 @@ class Wallet(object):
             self._balance_update()
             return mk
         else:
-            account_key = hdkey.public_master(witness_type=self.witness_type, multisig=True).wif()
-            for w in self.cosigner:
-                if w.main_key.key().wif_public() == account_key:
-                    _logger.debug("Import new private cosigner key in this multisig wallet: %s" % account_key)
-                    self._balance_update()
-                    return w.import_master_key(hdkey)
+            if hdkey.is_private:
+                account_key = hdkey.public_master(witness_type=self.witness_type, multisig=True).wif()
+                for w in self.cosigner:
+                    if w.main_key.key().wif_public() == account_key:
+                        _logger.debug("Import new private cosigner key in this multisig wallet: %s" % account_key)
+                        self._balance_update()
+                        return w.import_master_key(hdkey)
             raise WalletError("Unknown key: Can only import a private key for a known public key in multisig wallets")
 
     def _new_key_multisig(self, public_keys, name, account_id, change, cosigner_id, network, address_index,
