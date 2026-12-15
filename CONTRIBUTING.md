@@ -61,8 +61,8 @@ Adding a network is **not just an entry in `networks.py`**: the wallet logic,
 transaction handling and service layer all assume working providers and
 tests. A new coin will only be accepted if:
 
-1. **At least three independent service providers support it**, verified
-   working at review time. 
+1. **At least five independent service providers support it**, verified
+   working at review time. Service providers have to be unpaid and with reasonable rate-limiting. One service provider must be a local server such as ElectrumX or Bitcoin-core.
 2. **The full test suite passes against it** — not just network-definition
    tests: transaction parsing, signing/verification round trips and wallet
    creation on the new network.
