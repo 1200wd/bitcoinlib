@@ -31,7 +31,7 @@ import ipaddress
 from bitcoinlib.main import MAX_TRANSACTIONS
 from bitcoinlib.services.baseclient import BaseClient, ClientError
 from bitcoinlib.transactions import Transaction
-from bitcoinlib.keys import Address, sha256
+from bitcoinlib.keys import deserialize_address, sha256
 from bitcoinlib.scripts import Script
 
 PROVIDERNAME = 'electrumx'
@@ -127,9 +127,15 @@ class ElectrumxClient(BaseClient):
                 raise ClientError("Electrumx error: %s" % parsed_resp['error'])
 
     def _get_scripthash(self, address):
-        address_obj = Address.parse(address)
-        return sha256(Script(public_hash=address_obj.hash_bytes,
-                                   script_types=[address_obj.script_type]).as_bytes())[::-1].hex()
+        address_data = deserialize_address(address)
+        if address_data['encoding'] == 'bech32':
+            locking_script = address_data['raw']
+        elif address_data['script_type'] in ('p2pkh', 'p2sh'):
+            locking_script = Script(public_hash=address_data['public_key_hash_bytes'],
+                                    script_types=[address_data['script_type']]).as_bytes()
+        else:
+            raise ValueError("Unsupported address script type '%s'" % address_data['script_type'])
+        return sha256(locking_script)[::-1].hex()
 
     def getbalance(self, addresslist):
         balance = 0
