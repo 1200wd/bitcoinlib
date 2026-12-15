@@ -681,6 +681,7 @@ class Output(object):
             self.network = self._address_obj.network
             self.encoding = self._address_obj.encoding
             self.witness_type = self._address_obj.witness_type
+            self.witver = self._address_obj.witver
 
         if self.script:
             self.script_type = self.script_type if not self.script.script_types else self.script.script_types[0]
@@ -689,6 +690,8 @@ class Output(object):
                 self.public_key = self.script.keys[0].public_byte
             if self.script_type == 'p2tr':
                 self.witver = self.script.commands[0] - 80
+                if not (self.witver == 1 and len(self.public_hash) == 32):
+                    self.script_type = 'unknown'
 
         if self.public_key and not self.public_hash:
             self.public_hash = hash160(self.public_key)
@@ -708,6 +711,7 @@ class Output(object):
             #                            (self._address, address_dict['network'], self.network.name))
             self.public_hash = address_dict['public_key_hash_bytes']
             self.witness_type = address_dict['witness_type']
+            self.witver = address_dict['witver'] or 0
         if not self.encoding:
             self.encoding = 'bech32'
             if self.script_type in ['p2pkh', 'p2sh', 'p2pk'] or self.witness_type == 'legacy':
@@ -719,7 +723,13 @@ class Output(object):
             self.script_type = 'p2pkh'
             if self.encoding == 'bech32':
                 self.script_type = 'p2wpkh'
+        if self.script_type == 'p2tr' and not self.witver:
+            self.witver = 1
         if not self.script and strict and (self.public_hash or self.public_key):
+            if self.witver and not (self.witver == 1 and len(self.public_hash) == 32):
+                raise TransactionError("Cannot create locking script for witness version %d with a %d byte program: it "
+                                       "has no spending rules, so anyone can spend this output. Please provide the "
+                                       "locking script to create it anyway" % (self.witver, len(self.public_hash)))
             self.script = Script(script_types=[self.script_type], public_hash=self.public_hash, keys=[self.public_key])
             self.lock_script = self.script.serialize()
             if not self.script:
