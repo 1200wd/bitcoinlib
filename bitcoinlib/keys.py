@@ -1643,8 +1643,7 @@ class Key(object):
         """
 
         network_msg = message_magic(message, self.network)
-        signature.message = double_sha256(network_msg, as_hex=True)
-        return signature.verify(signature.message, self.public())
+        return signature.verify(double_sha256(network_msg), self.public())
 
     def info(self):
         """
@@ -2433,9 +2432,13 @@ class HDKey(Key):
         if key >= secp256k1_n:
             raise BKeyError("Key cannot be greater than secp256k1_n. Try another index number.")
 
-        # Ki = point(IL) + Kpar
+        # Ki = point(IL) + Kpar. A zero tweak leaves the parent's public point unchanged.
         try:
-            ki = ec_point(key) + ECPoint(*self.public_point())
+            ki = ECPoint(*self.public_point())
+            if key:
+                ki += ec_point(key)
+            else:
+                _secp256k1_check(ki)
         except BKeyError:
             raise BKeyError("Derived public key is invalid. Try another index number.")
         secret = bytes([3 if ki.y % 2 else 2]) + ki.x.to_bytes(32, 'big')
@@ -2856,14 +2859,12 @@ class Signature(object):
             self._base64 = sig.decode("utf8")
         return self._base64
 
-    def _message_digest(self):
+    @staticmethod
+    def _message_digest(message):
         """
-        The 32 byte message hash this signature is for: the message itself if it is 32 bytes long, otherwise the
-        double SHA256 hash of the message.
-
-        :return bytes:
+        Return the 32 byte digest of a hex-encoded message. Hash messages of other lengths with double SHA256.
         """
-        message = bytes.fromhex(self.message)
+        message = bytes.fromhex(message)
         return message if len(message) == 32 else double_sha256(message)
 
     def _recovery_id(self):
@@ -2875,7 +2876,7 @@ class Signature(object):
         """
         if not self.message or not self.public_key:
             raise BKeyError('Message hash and public key required to create base64 signature')
-        message = self._message_digest()
+        message = self._message_digest(self.message)
         for recid in range(4):
             if _secp256k1_recover(message, self.r, self.s, recid) == (self.x, self.y):
                 return recid
@@ -2961,7 +2962,8 @@ class Signature(object):
 
     def verify(self, message=None, public_key=None):
         """
-        Verify this signature. Provide a message/txid or public_key if not already known
+        Verify this signature. Provide a message/txid or public_key if not already known.
+        Save the message and public key after successful verification.
 
         >>> k = 'b2da575054fb5daba0efde613b0b8e37159b8110e4be50f73cbe6479f6038f5b'
         >>> pub_key = HDKey(k).public()
@@ -2978,15 +2980,20 @@ class Signature(object):
                 
         :return bool: 
         """
-        if message is not None:
-            self.message = to_hexstring(message)
-        if public_key is not None:
-            self.public_key = public_key
-
-        if not self.message or not self.public_key:
+        message = self.message if message is None else to_hexstring(message)
+        public_key = self.public_key if public_key is None else public_key
+        if not message or not public_key:
             raise BKeyError("Please provide message and public_key to verify signature")
 
-        return _secp256k1_verify(self._message_digest(), self.r, self.s, (self.x, self.y))
+        if isinstance(public_key, bytes):
+            public_key = HDKey(public_key)
+        if not _secp256k1_verify(self._message_digest(message), self.r, self.s, public_key.public_point()):
+            return False
+
+        if public_key is not self.public_key:
+            self.public_key = public_key
+        self.message = message
+        return True
 
 
 def sign(message, private, use_rfc6979=True, k=None, hash_type=SIGHASH_ALL, prehashed=True, force_canonical=True,

@@ -24,6 +24,7 @@ import sys
 import unittest
 import json
 from unicodedata import normalize
+from unittest.mock import patch
 from bitcoinlib.networks import NETWORK_DEFINITIONS
 from bitcoinlib.keys import *
 
@@ -1323,6 +1324,20 @@ class TestKeysSignatures(unittest.TestCase):
                 sig = pk.sign_message(message, force_canonical=force_canonical)
                 self.assertTrue(verify_message(message, sig.as_base64(), pk.address()))
 
+    def test_failed_verification_preserves_signed_message(self):
+        key = Key(1, compressed=False)
+        message = 'bitcoinlib signed message'
+        expected = key.sign_message(message).as_base64()
+
+        for verifying_key, candidate in ((key.public(), 'different message'), (Key(2).public(), message)):
+            with self.subTest(candidate=candidate):
+                sig = key.sign_message(message)
+                self.assertFalse(sig.compressed)
+                self.assertFalse(verifying_key.verify_message(candidate, sig))
+                self.assertEqual(sig.as_base64(), expected)
+
+        self.assertTrue(verify_message(message, expected, key.address()))
+
     def test_signatures_ecdsa_fallback(self):
         # With USE_COINCURVE=false the ecdsa library is used and a warning is logged. Signatures and recovery IDs are
         # the same as with libsecp256k1.
@@ -1370,6 +1385,17 @@ class TestKeysSignatures(unittest.TestCase):
         k = HDKey(witness_type='legacy')
         for index in [0, 1, 1000, 0x7fffffff]:
             self.assertEqual(k.public().child_public(index).public_hex, k.child_private(index).public_hex)
+
+    def test_keys_public_child_derivation_zero_tweak(self):
+        key = HDKey(1, witness_type='legacy')
+        chain = bytes([1]) * 32
+        with patch.object(HDKey, '_key_derivation', return_value=(bytes(32), chain)):
+            public_child = key.public().child_public(7)
+            private_child = key.child_private(7).public()
+
+        self.assertEqual(public_child.public_hex, key.public_hex)
+        self.assertEqual(public_child.chain, chain)
+        self.assertEqual(public_child.wif_public(), private_child.wif_public())
 
     def test_signatures_from_r_and_s(self):
         r = 0x657912a72d3ac8169fe8eaecd5ab401c94fc9981717e3e6dd4971889f785790c

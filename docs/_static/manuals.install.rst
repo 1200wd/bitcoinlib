@@ -47,16 +47,21 @@ Package dependencies
 
 Required Python Packages, are automatically installed upon installing bitcoinlib:
 
-* coincurve (Python bindings for libsecp256k1), on Python 3.13 and older
+* coincurve (Python bindings for libsecp256k1), on CPython through 3.13 for the platforms listed below
 * ecdsa
 * sqlalchemy
 * requests
 * pycryptodome
 
-Elliptic curve operations use the coincurve library (libsecp256k1) if it is installed. coincurve provides binary
-wheels for Linux, macOS and Windows up to Python 3.13. If coincurve is not installed, bitcoinlib uses the pure Python
-ecdsa library and logs a warning when it is loaded. The ecdsa library is slower and not protected against side-channel
-attacks. Set the environment variable USE_COINCURVE to false to use the ecdsa library even if coincurve is installed.
+bitcoinlib installs coincurve by default on the following platforms with CPython through 3.13:
+
+* Linux on x86-64, AArch64 and i686
+* macOS on Intel and Apple silicon
+* Windows on x86-64 and ARM64
+
+On other platforms bitcoinlib installs with the pure Python ecdsa backend. You can install coincurve separately where
+it is available. bitcoinlib logs a warning when it uses ecdsa. The ecdsa library is slower and does not protect against
+side-channel attacks. Set the environment variable USE_COINCURVE to false to select ecdsa explicitly.
 
 
 Other requirements Linux
@@ -120,7 +125,7 @@ This library requires a Microsoft Visual C++ Compiler. For python version 3.5+ y
 Install Microsoft Visual Studio and include the "Microsoft Visual C++ Build Tools" which can be downloaded from
 https://visualstudio.microsoft.com/downloads. Also see https://wiki.python.org/moin/WindowsCompilers
 
-The coincurve library is installed from a binary wheel on Windows too, see Package dependencies above.
+See Package dependencies above for the Python versions and Windows architectures that use coincurve by default.
 
 When using Python on Windows it needs to be set to UTF-8 mode. You can do this by adding the PYTHONUTF8=1 to the
 environment variables or use the -X utf8 command line option. Please see

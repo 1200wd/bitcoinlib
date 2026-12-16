@@ -1200,11 +1200,16 @@ class TestTransactions(unittest.TestCase):
         t.add_output(1000, k.address())
         t.sign(k)
         inp = t.inputs[0]
+        # Seed the signing fields kept by older versions to exercise scrubbing on export.
+        legacy_sig = inp.signatures[0]
+        legacy_sig.secret = k.secret
+        legacy_sig.k = 1
         t2 = Transaction(witness_type='segwit')
-        t2.add_input('aa' * 32, 0, value=1500, signatures=[inp.signatures[0]], unlocking_script=inp.unlocking_script,
+        t2.add_input('aa' * 32, 0, value=1500, signatures=[legacy_sig], unlocking_script=inp.unlocking_script,
                      witnesses=inp.witnesses, witness_type='p2sh-segwit')
         t2.add_output(1000, k.address())
         self.assertIsNotNone(t2.inputs[0].script.signatures[0].secret)
+        self.assertIsNotNone(t2.inputs[0].script.signatures[0].k)
 
         t3 = pickle.loads(pickle.dumps(t2.public()))
         script = t3.inputs[0].script
