@@ -74,6 +74,45 @@ class TestKeyClasses(unittest.TestCase):
         self.assertEqual((ka * kb).secret, secret_a_mul_b)
         self.assertEqual((kb * ka).secret, secret_a_mul_b)
 
+    def test_key_arithmetic_integer_scalars(self):
+        key = Key(5, network='testnet', compressed=False)
+        results = [key + 2, key + (secp256k1_n + 2), key - (-2), key * -2, -2 * key]
+
+        self.assertEqual(results[0].secret, 7)
+        self.assertEqual(results[1].secret, 7)
+        self.assertEqual(results[2].secret, 7)
+        self.assertEqual(results[3].secret, secp256k1_n - 10)
+        self.assertEqual(results[4].secret, secp256k1_n - 10)
+        for result in results:
+            self.assertEqual(result.network.name, 'testnet')
+            self.assertFalse(result.compressed)
+
+    def test_key_arithmetic_rejects_invalid_operands_and_zero_results(self):
+        key = Key(5)
+        public_key = key.public()
+
+        operations = (
+            ('addition', lambda left, right: left + right),
+            ('subtraction', lambda left, right: left - right),
+            ('multiplication', lambda left, right: left * right),
+        )
+        zero_operands = (secp256k1_n - 5, 5, secp256k1_n)
+        for (name, operation), zero_operand in zip(operations, zero_operands):
+            print(name, zero_operand)
+            with self.subTest(operation=name, case='zero result'):
+                with self.assertRaisesRegex(BKeyError, 'zero private key'):
+                    operation(key, zero_operand)
+            with self.subTest(operation=name, case='public self'):
+                with self.assertRaises(BKeyError):
+                    operation(public_key, 1)
+            with self.subTest(operation=name, case='public key operand'):
+                with self.assertRaises(BKeyError):
+                    operation(key, public_key)
+            for operand in (None, 1.5, True):
+                with self.subTest(operation=name, case='invalid operand', operand=operand):
+                    with self.assertRaises(TypeError):
+                        operation(key, operand)
+
     def test_keys_proof_distributivity_of_scalar_operations(self):
         # Proof: (a - b) * c == a * c - b * c over SECP256k1
         ka = HDKey()
@@ -654,6 +693,30 @@ class TestHDKeysChildKeyDerivation(unittest.TestCase):
              'FoNNHjck'
         k = HDKey(pk, network='litecoin')
         self.assertEqual(k.public_master().address(), 'LZ4gg2m6uNY3vj9RUFkderRP18ChTwWyiq')
+
+    def test_hdkey_child_private_index_hardened_range(self):
+        # BIP32: an index >= 2^31 is a hardened child, even without the hardened flag
+        sk = self.k.child_private(0x80000000)
+        self.assertEqual(sk.child_index, 0x80000000)
+        self.assertEqual('xprv9uHRZZhk6KAJC1avXpDAp4MDc3sQKNxDiPvvkX8Br5ngLNv1TxvUxt4cV1rGL5hj6KCesnDYUhd7oWgT11eZG7'
+                         'XnxHrnYeSvkzY7d2bhkJ7', sk.wif(is_private=True))
+        self.assertEqual(sk.wif(is_private=True), self.k.child_private(0, hardened=True).wif(is_private=True))
+        self.assertEqual(sk.wif(is_private=True), self.k.key_for_path('m/2147483648').wif(is_private=True))
+
+    def test_hdkey_child_public_index_hardened_range(self):
+        k = self.k.public()
+        self.assertRaisesRegex(BKeyError, "Cannot derive hardened key from public private key",
+                               k.child_public, 0x80000000)
+        self.assertEqual(k.child_public(0x7fffffff).public_hex,
+                         self.k.child_private(0x7fffffff).public_hex)
+
+    def test_hdkey_key_for_path_public_hardened_error(self):
+        k = self.k.public()
+        self.assertRaisesRegex(BKeyError, "Cannot derive hardened key from public key", k.key_for_path, "M/0'")
+        self.assertRaisesRegex(BKeyError, "Cannot derive hardened key from public key", k.key_for_path, "m/0/1'")
+        self.assertRaisesRegex(BKeyError, "Cannot derive hardened key from public key", self.k.key_for_path,
+                               "M/0H")
+        self.assertEqual(k.key_for_path("M/0/1").public_hex, self.k.key_for_path("m/0/1").public_hex)
 
     def test_hdkey_derive_from_public_error(self):
         k = HDKey().public()
@@ -1411,6 +1474,33 @@ class TestKeysTaproot(unittest.TestCase):
         self.assertEqual(addr_dict['public_key_hash'], pubkeyhash)
         self.assertEqual(addr_dict['script_type'], 'p2tr')
 
+    def test_keys_address_witness_versions(self):
+        # The script type depends on witness version and program length: only v0 with 20 or 32 bytes and v1 with
+        # 32 bytes have spending rules
+        for address, witver, script_type in [
+            ('bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', 0, 'p2wpkh'),
+            ('tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7', 0, 'p2wsh'),
+            ('bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0', 1, 'p2tr'),
+            ('bc1pw508d6qejxtdg4y5r3zarvary0c5xw7kj9wkru', 1, 'unknown'),
+            ('bc1pw508d6qejxtdg4y5r3zarvary0c5xw7kw508d6qejxtdg4y5r3zarvary0c5xw7kt5nd6y', 1, 'unknown'),
+            ('bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hczue302p9', 1, 'unknown'),
+            ('bc1zw508d6qejxtdg4y5r3zarvary0c5xw7k0w7t5p', 2, 'unknown'),
+            ('bc1z0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vq2tdauy', 2, 'unknown'),
+            ('bc1sw50qgdz25j', 16, 'unknown'),
+            ('bc1sw508d6qejxtdg4y5r3zarvary0c5xw7kw508d6qejxtdg4y5r3zarvary0c5xw7kzps3ud', 16, 'unknown'),
+        ]:
+            addr_dict = deserialize_address(address)
+            self.assertEqual(addr_dict['witver'], witver)
+            self.assertEqual(addr_dict['script_type'], script_type)
+            if len(addr_dict['public_key_hash_bytes']) in [20, 32, 40]:
+                addr = Address.parse(address)
+                self.assertEqual(addr.witver, witver)
+                self.assertEqual(addr.address, address)
+        # p2tr uses witness version 1 if no version is given, also with a witness type
+        addr = Address(hashed_data='79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798',
+                       script_type='p2tr', witness_type='taproot', encoding='bech32')
+        self.assertEqual(addr.address, 'bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0')
+
 
 class TestKeysMessages(unittest.TestCase):
 
@@ -1877,6 +1967,12 @@ KIRCb9mBPBfpEZy02dvIHDw+o58MQfXkXk5EDmYmH7LCc9DLKuUrZ+1/114fyBbttIFdEL42zvr8Wxa+
                 signed_message = sig.as_signed_message(message)
                 m, s, a, nw = signed_message_parse(signed_message)
                 self.assertTrue(verify_message(m, s, a, nw))
+
+    def test_keys_message_sign_uncompressed_segwit(self):
+        import string
+        message = ''.join(random.choices(string.ascii_letters + string.digits, k=200))
+        pk = HDKey(witness_type='segwit', compressed=False)
+        self.assertRaisesRegex(BKeyError, "Cannot sign segwit message with uncompressed key", pk.sign_message, message)
 
 
 if __name__ == '__main__':

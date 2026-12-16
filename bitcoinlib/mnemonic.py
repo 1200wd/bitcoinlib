@@ -149,7 +149,7 @@ class Mnemonic(object):
             binresult = change_base(data_int, 10, 2, len(data) * 8) + self.checksum(data)
             wi = change_base(binresult, 2, 2048)
         else:
-            wi = change_base(data_int, 10, 2048, len(data) // 1.375 + len(data) % 1.375 > 0)
+            wi = change_base(data_int, 10, 2048, -(-len(data) * 8 // 11))
         return normalize_string(' '.join([self._wordlist[i] for i in wi]))
 
     def to_entropy(self, words, includes_checksum=True):

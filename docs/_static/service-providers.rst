@@ -14,7 +14,7 @@ Setup a local node
 You need a server with a large storage and a stable connection at your home or a hosting provider. And then follow the manual to setup an `Blockbook <manuals.setup-blockbook.html>`_,
 `ElectrumX <manuals.setup-electrumx.html>`_ or `Bcoin <manuals.setup-bcoin.html>`_ server.
 
-You can also setup a `Bitcoind Node <manuals.setup-bitcoind-connection>`_, but a standard node cannot get utxo's or address information for external wallet addresses.
+You can also setup a `Bitcoind Node <manuals.setup-bitcoind-connection>`_, but a standard node cannot get utxo's or address information for external wallet addresses, so it advised to use this in combination with a Blockbook or ElectrumX server.
 
 
 Get a payed subscription

@@ -23,6 +23,7 @@ import unittest
 import time
 from random import shuffle
 import itertools
+import tempfile
 
 try:
     import mysql.connector
@@ -282,8 +283,7 @@ class TestWalletCreate(unittest.TestCase):
     def test_wallet_create_multisig_different_keypath(self):
         pk1 = HDKey('02f677505d031120ab8fc123f22844403edbc1f2d90154de248149a049d14963a1',
                     network='bitcoinlib_test')
-        pk2 = HDKey('0275fc9447307a0f9b9c569fc174619dcbe71bb537c13edcbaab4671db9c735eb1',
-                    network='bitcoinlib_test')
+        pk2 = HDKey('b66ed9778029d32ebede042c79f448da8f7ab9efba19c63b7d3cdf6925203b71', network='bitcoinlib_test')
         key_paths1 = [
                 ["m", "change", "address_index"],
                 KEY_PATH_BITCOINCORE
@@ -302,6 +302,24 @@ class TestWalletCreate(unittest.TestCase):
         self.assertEqual(a1.address, a2.address)
         self.assertEqual(w2.cosigner[0].key_path, ["m", "change", "address_index"],)
         self.assertEqual(w2.cosigner[1].key_path, ["m", "account'", "change'", "address_index'"])
+
+    def test_wallet_create_master_public_key_hardened_error(self):
+        # A hardened level of the key path cannot be derived from a master (depth 0) public key
+        k = HDKey.from_seed('000102030405060708090a0b0c0d0e0f', witness_type='legacy')
+        name = 'test_wallet_create_master_public_key_hardened_error'
+        self.assertRaisesRegex(WalletError, "Cannot derive hardened levels of key path", wallet_create_or_open,
+                               name, keys=k.public().wif_public(), witness_type='legacy', db_uri=self.database_uri)
+        self.assertRaisesRegex(WalletError, "Cannot derive hardened levels of key path", wallet_create_or_open,
+                               name, keys=[HDKey(witness_type='legacy'), k.public()], witness_type='legacy',
+                               db_uri=self.database_uri)
+        self.assertRaisesRegex(WalletError, "Cannot derive hardened levels of key path", wallet_create_or_open,
+                               name, keys=k.public(), key_path="m/44H/0H/0H/change/address_index",
+                               witness_type='legacy', db_uri=self.database_uri)
+        self.assertFalse(wallet_exists(name, db_uri=self.database_uri))
+        # Keys of a single key wallet are not derived, so a key path with hardened levels is allowed
+        w = wallet_create_or_open(name, keys=k.public(), scheme='single', key_path=KEY_PATH_BITCOINCORE,
+                                  witness_type='legacy', db_uri=self.database_uri)
+        self.assertEqual(w.get_key().address, k.address())
 
     @classmethod
     def tearDownClass(cls):
@@ -599,7 +617,7 @@ class TestWalletKeys(unittest.TestCase):
         key_invalid = HDKey(witness_type='segwit', network='testnet')
         wallet_create_or_open('my-awesome-wallet55', keys=key_correct, witness_type='segwit', network='testnet',
                                   db_uri=self.database_uri)
-        self.assertRaisesRegex(AssertionError, '', Wallet, 'my-awesome-wallet55', main_key_object=key_invalid,
+        self.assertRaisesRegex(WalletError, 'private key does not match', Wallet, 'my-awesome-wallet55', main_key_object=key_invalid,
                                 db_uri=self.database_uri)
 
     def test_wallet_single_key(self):
@@ -1123,6 +1141,18 @@ class TestWalletBitcoinlibTestnet(unittest.TestCase):
         self.assertRaisesRegex(WalletError, "Cannot sweep wallet, no UTXO's found",
                                 w.sweep, '21DBmFUMQMP7A6KeENXgZQ4wJdSCeGc2zFo', broadcast=True)
 
+    def test_wallet_bitcoinlib_testnet_sign_with_public_master_key(self):
+        # Hardened levels cannot be derived from a public master key, so sign() skips these key paths and signs
+        # with the private keys of the wallet
+        k = HDKey(network='bitcoinlib_test')
+        w = Wallet.create('test_wallet_bitcoinlib_testnet_sign_with_public_master_key', keys=k,
+                          network='bitcoinlib_test', db_uri=self.database_uri)
+        w.utxos_update()
+        wt = w.transaction_create([(w.get_key(), 190000000)])
+        self.assertFalse(wt.verified)
+        wt.sign(k.public())
+        self.assertTrue(wt.verified)
+
 
 class TestWalletMultisig(unittest.TestCase):
     database_uri = None
@@ -1132,6 +1162,13 @@ class TestWalletMultisig(unittest.TestCase):
     def setUpClass(cls):
         cls.database_uri = database_init()
         cls.database_uri_2 = database_init(DATABASE_NAME_2)
+
+    def test_wallet_multisig_import_public_key_error(self):
+        keys = [HDKey(network='bitcoinlib_test'), HDKey(network='bitcoinlib_test').public_master_multisig()]
+        w = Wallet.create('test_wallet_multisig_import_public_key_error', keys=keys, network='bitcoinlib_test',
+                          db_uri=self.database_uri)
+        self.assertRaisesRegex(WalletError, "Can only import a private key for a known public key in multisig wallets",
+                               w.import_key, HDKey(network='bitcoinlib_test').public())
 
     def test_wallet_multisig_2_wallets_private_master_plus_account_public(self):
         pk1 = 'tprv8ZgxMBicQKsPdPVdNSEeAhagkU6tUDhUQi8DcCTmJyNLUyU7svTFzXQdkYqNJDEtQ3S2wAspz3K56CMcmMsZ9eXZ2nkNq' \
@@ -1663,6 +1700,110 @@ class TestWalletMultisig(unittest.TestCase):
         w2 = wallet_create_or_open('test_wallet_multisig_password2', [pk1, pk2],
                                    cosigner_id=0, db_uri=self.database_uri)
         self.assertEqual(w1.get_key().address, w2.get_key().address)
+
+
+class TestWalletTransactionSave(unittest.TestCase):
+    """
+    A saved transaction file is passed between cosigners, or between an online and an offline wallet. It must keep
+    the signatures, but no private key material
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.database_uri = database_init()
+
+    def setUp(self):
+        self.tmpdir = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmpdir.cleanup()
+
+    def assert_saved_transaction_is_public(self, t, name, secrets):
+        filename = os.path.join(self.tmpdir.name, name)
+        t.save(filename=filename)
+        with open(filename, 'rb') as f:
+            blob = f.read()
+        self.assertFalse([s for s in secrets if s in blob], "Private key found in saved transaction file")
+        t2 = Transaction.load(filename=filename)
+        for inp in t2.inputs:
+            self.assertFalse([k for k in inp.keys if k.is_private])
+            if inp.script:
+                self.assertFalse([k for k in inp.script.keys if k is not None and k.is_private])
+                sigs = inp.signatures + inp.script.signatures
+            else:
+                sigs = inp.signatures
+            for sig in sigs:
+                self.assertIsNone(sig.secret)
+                self.assertIsNone(sig.k)
+        return t2
+
+    @staticmethod
+    def wallet_secrets(w):
+        # A multisig wallet holds its private keys in the cosigner wallets
+        secrets = []
+        for wlt in [w] + w.cosigner:
+            for wk in wlt.keys(is_private=True):
+                k = wk.key()
+                secrets += [k.private_byte, k.private_hex.encode(), k.wif_key().encode()]
+        return secrets
+
+    def test_wallet_transaction_save_multisig_partially_signed(self):
+        for witness_type in ['legacy', 'p2sh-segwit', 'segwit']:
+            with self.subTest(witness_type=witness_type):
+                keys = [HDKey(network='bitcoinlib_test', witness_type=witness_type) for _ in range(3)]
+                pubs = [k.public_master(multisig=True, witness_type=witness_type) for k in keys]
+                w1 = Wallet.create('ms-save-1-%s' % witness_type, [keys[0], pubs[1], pubs[2]], sigs_required=2,
+                                   network='bitcoinlib_test', witness_type=witness_type, cosigner_id=0,
+                                   db_uri=self.database_uri)
+                w2 = Wallet.create('ms-save-2-%s' % witness_type, [pubs[0], keys[1], pubs[2]], sigs_required=2,
+                                   network='bitcoinlib_test', witness_type=witness_type, cosigner_id=0,
+                                   db_uri=self.database_uri)
+                address = w1.get_key().address
+                self.assertEqual(address, w2.get_key().address)
+                for w in (w1, w2):
+                    w.utxo_add(address, 100000, 'b2' * 32, 0, 3)
+                t = w1.transaction_create([(HDKey(network='bitcoinlib_test').address(), 90000)], fee=10000)
+                t.sign()
+                self.assertFalse(t.verify())
+                t2 = self.assert_saved_transaction_is_public(t, 'partial.tx', self.wallet_secrets(w1))
+                self.assertEqual(len(t2.inputs[0].signatures), 1)
+                t3 = w2.transaction_import(t2)
+                t3.sign()
+                self.assertTrue(t3.verify())
+                t4 = self.assert_saved_transaction_is_public(
+                    t3, 'complete.tx', self.wallet_secrets(w1) + self.wallet_secrets(w2))
+                self.assertTrue(t4.verify())
+                self.assertEqual(t4.raw_hex(), t3.raw_hex())
+
+                # A cosigner signs a transaction it imported unsigned, e.g. one created by a watch-only wallet
+                t5 = w1.transaction_create([(HDKey(network='bitcoinlib_test').address(), 80000)], fee=20000)
+                t5 = self.assert_saved_transaction_is_public(t5, 'unsigned.tx', [])
+                t6 = w2.transaction_import(t5)
+                t6.sign()
+                self.assertEqual(len(t6.inputs[0].signatures), 1)
+                self.assert_saved_transaction_is_public(t6, 'imported-partial.tx', self.wallet_secrets(w2))
+
+    def test_wallet_transaction_save_online_offline(self):
+        for witness_type in ['legacy', 'p2sh-segwit', 'segwit']:
+            with self.subTest(witness_type=witness_type):
+                k = HDKey(network='bitcoinlib_test', witness_type=witness_type)
+                w_online = Wallet.create('online-save-%s' % witness_type, k.public_master(witness_type=witness_type),
+                                         network='bitcoinlib_test', witness_type=witness_type,
+                                         db_uri=self.database_uri)
+                w_offline = Wallet.create('offline-save-%s' % witness_type, k, network='bitcoinlib_test',
+                                          witness_type=witness_type, db_uri=self.database_uri)
+                address = w_online.get_key().address
+                self.assertEqual(address, w_offline.get_key().address)
+                for w in (w_online, w_offline):
+                    w.utxo_add(address, 100000, 'c3' * 32, 0, 3)
+                t = w_online.transaction_create([(HDKey(network='bitcoinlib_test').address(), 90000)], fee=10000)
+                t2 = self.assert_saved_transaction_is_public(t, 'unsigned.tx', [])
+                t3 = w_offline.transaction_import(t2)
+                t3.sign()
+                self.assertTrue(t3.verify())
+                t4 = self.assert_saved_transaction_is_public(t3, 'signed.tx', self.wallet_secrets(w_offline))
+                self.assertTrue(t4.verify())
+                self.assertEqual(t4.raw_hex(), t3.raw_hex())
 
 
 class TestWalletKeyImport(unittest.TestCase):
@@ -2204,7 +2345,8 @@ class TestWalletTransactions(unittest.TestCase, CustomAssertions):
     def test_wallet_transaction_create_exceptions(self):
         wif = ('BC17qWy2RMw8AmwsqwTjmX2SwwSHBNA2c6KyGHs5Kghg3q6dPa4ajP1jwFBPCkoSeXWsPAiVD2iAcroVc6cJQmHrYatvi'
                'NCk5jDM83DkbPGFxbCK')
-        wlt = Wallet.create('test_wallet_transaction_create_exceptions', keys=wif, db_uri=self.database_uri)
+        wlt = Wallet.create('test_wallet_transaction_create_exceptions', keys=wif, key_path="m/change/address_index",
+                            db_uri=self.database_uri)
         wlt.utxos_update()
         self.assertRaisesRegex(WalletError, "Output array must be a list of tuples with address and amount. "
                                              "Use 'send_to' method to send to one address",

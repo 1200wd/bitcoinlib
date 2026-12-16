@@ -130,3 +130,12 @@ script = b'\x00 X|\x82_z\xb2\xdcV!\x0f\x92q\x15\x85\xed\x0cj\x84\x930]~\xa7\xb2\
 s = Script.parse(script, is_locking=True)
 print("\np2wsh: %s" % s.script_types[0])
 print(s)
+
+
+#
+# Playing with scripts - enable stack trace to view script evaluation
+#
+
+s = Script.parse_str("128 40 OP_ADD 100 OP_SWAP OP_SUB 68 OP_EQUAL")
+print(s.view())
+print(s.evaluate(trace=True))

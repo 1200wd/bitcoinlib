@@ -681,6 +681,7 @@ class Output(object):
             self.network = self._address_obj.network
             self.encoding = self._address_obj.encoding
             self.witness_type = self._address_obj.witness_type
+            self.witver = self._address_obj.witver
 
         if self.script:
             self.script_type = self.script_type if not self.script.script_types else self.script.script_types[0]
@@ -689,6 +690,8 @@ class Output(object):
                 self.public_key = self.script.keys[0].public_byte
             if self.script_type == 'p2tr':
                 self.witver = self.script.commands[0] - 80
+                if not (self.witver == 1 and len(self.public_hash) == 32):
+                    self.script_type = 'unknown'
 
         if self.public_key and not self.public_hash:
             self.public_hash = hash160(self.public_key)
@@ -708,6 +711,7 @@ class Output(object):
             #                            (self._address, address_dict['network'], self.network.name))
             self.public_hash = address_dict['public_key_hash_bytes']
             self.witness_type = address_dict['witness_type']
+            self.witver = address_dict['witver'] or 0
         if not self.encoding:
             self.encoding = 'bech32'
             if self.script_type in ['p2pkh', 'p2sh', 'p2pk'] or self.witness_type == 'legacy':
@@ -719,7 +723,13 @@ class Output(object):
             self.script_type = 'p2pkh'
             if self.encoding == 'bech32':
                 self.script_type = 'p2wpkh'
+        if self.script_type == 'p2tr' and not self.witver:
+            self.witver = 1
         if not self.script and strict and (self.public_hash or self.public_key):
+            if self.witver and not (self.witver == 1 and len(self.public_hash) == 32):
+                raise TransactionError("Cannot create locking script for witness version %d with a %d byte program: it "
+                                       "has no spending rules, so anyone can spend this output. Please provide the "
+                                       "locking script to create it anyway" % (self.witver, len(self.public_hash)))
             self.script = Script(script_types=[self.script_type], public_hash=self.public_hash, keys=[self.public_key])
             self.lock_script = self.script.serialize()
             if not self.script:
@@ -1063,6 +1073,8 @@ class Transaction(object):
         Load transaction object from file which has been stored with the :func:`save` method.
 
         Specify transaction ID or filename.
+
+        WARNING: Only load transaction objects from trusted sources! A transaction file can contain malicious code.
 
         :param txid: Transaction ID. Transaction object will be read from .bitcoinlib datadir
         :type txid: str
@@ -1550,7 +1562,8 @@ class Transaction(object):
 
         :return bytes: Segwit transaction signature
         """
-        assert (self.witness_type == 'segwit')
+        if self.witness_type != 'segwit':
+            raise TransactionError("Segwit signatures are not supported for witness type %s" % self.witness_type)
         prevouts_serialized = b''
         sequence_serialized = b''
         outputs_serialized = b''
@@ -1795,7 +1808,7 @@ class Transaction(object):
                         continue
                 if not replace_signatures and key in [x.public_key for x in self.inputs[tid].signatures]:
                     _logger.info("Key %s already signed" % key.public_hex)
-                    break
+                    continue
 
                 if not key.private_byte:
                     raise TransactionError("Please provide a valid private key to sign the transaction")
@@ -1805,7 +1818,7 @@ class Transaction(object):
                 n_signs += 1
 
             if not n_signs:
-                break
+                continue
 
             # Add already known signatures on correct position
             n_sigs_to_insert = len(self.inputs[tid].signatures)
@@ -2142,6 +2155,50 @@ class Transaction(object):
         for inp in input_list:
             self.inputs[inp].update_scripts()
 
+    def public(self):
+        """Return a copy of this transaction with all private information removed.
+
+        Private key material is removed from input keys, and signature
+        secrets and nonces are cleared. Use before serializing a
+        transaction for storage or export.
+        """
+        t = deepcopy(self)
+        for inp in t.inputs:
+            # 1) Replace private keys with their public counterparts
+            public_keys = []
+            for k in inp.keys:
+                if k is not None and k.is_private:
+                    public_keys.append(k.public())
+                else:
+                    public_keys.append(k)
+            inp.keys = public_keys
+
+            # 2) Strip secrets and nonces from Signature objects
+            public_sigs = []
+            for sig in inp.signatures:
+                if sig is None:
+                    continue
+                psig = copy(sig)  # shallow copy: signature blob stays shared
+                psig.secret = None  # private key
+                psig.k = None  # RFC6979 nonce (with the signature, recovers the key)
+                public_sigs.append(psig)
+            inp.signatures = public_sigs
+
+            # 3) The parsed input script keeps its own key and signature lists. Input.__init__ aliases Input.keys and
+            #    Input.signatures to them, so private keys passed to Input.__init__ (e.g. a p2sh-segwit input
+            #    imported by a wallet) end up here as well
+            if inp.script is not None:
+                inp.script.keys = [k.public() if k is not None and k.is_private else k for k in inp.script.keys]
+                script_sigs = []
+                for sig in inp.script.signatures:
+                    if sig is not None:
+                        sig = copy(sig)
+                        sig.secret = None
+                        sig.k = None
+                    script_sigs.append(sig)
+                inp.script.signatures = script_sigs
+        return t
+
     def save(self, filename=None):
         """
         Store transaction object as file, so it can be imported in bitcoinlib later with the :func:`load` method.
@@ -2158,7 +2215,7 @@ class Transaction(object):
             if not p.parent or str(p.parent) == '.':
                 p = Path(BCL_DATA_DIR, filename)
         f = p.open('wb')
-        pickle.dump(self, f)
+        pickle.dump(self.public(), f)
         f.close()
 
     def shuffle_inputs(self):

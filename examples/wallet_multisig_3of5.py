@@ -82,7 +82,8 @@ else:
     wallet3o5 = Wallet(WALLET_NAME)
 
 print("\nUpdating UTXO's...")
-wallet3o5.utxos_update()
+# wallet3o5.utxos_update()
+wallet3o5.scan()
 wallet3o5.info()
 utxos = wallet3o5.utxos()
 wallet3o5.info()

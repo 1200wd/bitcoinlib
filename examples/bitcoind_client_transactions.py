@@ -14,7 +14,7 @@ from bitcoinlib.services.bitcoind import BitcoindClient
 # Provide a connection URL to your bitcoind instance, or leave empty to search service on localhost
 # Connection URL Example:
 #   http://user:password@server_url:18332 (use port 8332 for mainnet)
-base_url = ''
+base_url = open(os.path.join(os.path.expanduser('~'), ".bitcoinlib/.bitcoind_connection_string")).read()
 bdc = BitcoindClient(base_url=base_url)
 
 # Deserialize and verify a transaction

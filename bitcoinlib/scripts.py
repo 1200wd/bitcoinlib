@@ -637,7 +637,7 @@ class Script(object):
                 clist.append(bytes(cmd))
         return clist
 
-    def view(self, blueprint=False, as_list=False, op_code_numbers=False, show_1_byte_data_as_int=True):
+    def view(self, blueprint=False, as_list=False, op_code_numbers=False, show_small_data_as_int=True):
         """
         View script as string in human-readable format.
 
@@ -669,11 +669,10 @@ class Script(object):
                     else:
                         s_items.append('data-%d' % len(command))
                 else:
-                    chex = command.hex()
-                    if len(chex) == 2 and show_1_byte_data_as_int:
-                        s_items.append(int(chex, 16))
+                    if len(command) <= 3 and show_small_data_as_int:
+                        s_items.append(decode_num(command))
                     else:
-                        s_items.append(chex)
+                        s_items.append(command.hex())
             i += 1
 
         return s_items if as_list else ' '.join(str(i) for i in s_items)
@@ -723,10 +722,17 @@ class Script(object):
             if trace:
                 print("----------")
                 print("Stack:")
-                [print(f"- {i.hex()}") for i in self.stack]
-                cmd = opcodenames[command] if isinstance(command, int) else command.hex()
-                print(f"Command: {cmd}")
-                print("\n")
+                for i in self.stack:
+                    item = i.hex()
+                    item += f" ({decode_num(i)})" if len(i) <= 3 else ""
+                    print(f"- {item}")
+                if isinstance(command, int):
+                    cmd = opcodenames[command]
+                else:
+                    cmd = command.hex()
+                    if len(command) < 4:
+                        cmd += f" ({decode_num(command)})"
+                print(f"Command: {cmd}\n")
             if isinstance(command, int):
                 if command == op.op_0:  # OP_0
                     self.stack.append(encode_num(0))

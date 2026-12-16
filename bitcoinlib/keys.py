@@ -304,10 +304,13 @@ def deserialize_address(address, encoding=None, network=None):
             prefix = address[:address.rfind('1')].lower()
             networks = network_by_value('prefix_bech32', prefix)
             witness_type = 'segwit' if not witver else 'taproot'
-            if len(public_key_hash) == 20:
-                script_type = 'p2wpkh'
+            if not witver:
+                script_type = 'p2wpkh' if len(public_key_hash) == 20 else 'p2wsh'
+            elif witver == 1 and len(public_key_hash) == 32:
+                script_type = 'p2tr'
             else:
-                script_type = 'p2wsh' if not witver else 'p2tr'
+                # No spending rules are defined for other witness versions and program lengths
+                script_type = 'unknown'
             return {
                 'address': address,
                 'encoding': 'bech32',
@@ -688,7 +691,8 @@ def bip38_create_new_encrypted_wif(intermediate_passphrase, compressed=True, see
     check = intermediate_password_bytes[-4:]
     intermediate_decode = intermediate_password_bytes[:-4]
     checksum = double_sha256(intermediate_decode)[0:4]
-    assert (check == checksum), "Invalid address, checksum incorrect"
+    if check != checksum:
+        raise BKeyError("Invalid BIP38 intermediate passphrase checksum")
     if len(intermediate_decode) != 49:
         raise ValueError(f"Invalid intermediate passphrase length (expected: 49, got: {len(intermediate_decode)})")
 
@@ -798,8 +802,9 @@ class Address(object):
         script_type = addr_dict['script_type']
         witness_type = addr_dict['witness_type']
         return Address(hashed_data=public_key_hash_bytes, prefix=prefix, script_type=script_type,
-                       witness_type=witness_type, compressed=compressed, encoding=addr_dict['encoding'], depth=depth,
-                       change=change, address_index=address_index, network=network, network_overrides=network_overrides)
+                       witness_type=witness_type, compressed=compressed, encoding=addr_dict['encoding'],
+                       witver=addr_dict['witver'] or 0, depth=depth, change=change, address_index=address_index,
+                       network=network, network_overrides=network_overrides)
 
     def __init__(self, data='', hashed_data='', prefix=None, script_type=None,
                  compressed=None, encoding=None, witness_type=None, witver=0, depth=None, change=None,
@@ -841,7 +846,7 @@ class Address(object):
         self.script_type = script_type
         self.encoding = encoding
         self.compressed = compressed
-        self.witver = witver
+        self.witver = 1 if self.script_type == 'p2tr' and not witver else witver
         if witness_type is None:
             if self.script_type in ['p2wpkh', 'p2wsh']:
                 witness_type = 'segwit'
@@ -849,7 +854,6 @@ class Address(object):
                 witness_type = 'p2sh-segwit'
             elif self.script_type == 'p2tr':
                 witness_type = 'taproot'
-                self.witver = 1 if self.witver == 0 else self.witver
             elif self.encoding == 'base58':
                 witness_type = 'legacy'
             else:
@@ -1047,7 +1051,8 @@ class Key(object):
             import_key = random.SystemRandom().randint(1, secp256k1_n - 1)
             self.key_format = 'decimal'
             networks_extracted = network
-            assert is_private is True or is_private is None
+            if is_private is not True and is_private is not None:
+                raise BKeyError("Generated keys must be private")
             self.is_private = True  # Ignore provided attribute
         else:
             try:
@@ -1216,48 +1221,78 @@ class Key(object):
 
     def __add__(self, other):
         """
-        Scalar addition over secp256k1 order of 2 keys secrets. Returns a new private key with network and compressed
-        attributes from first key.
+        Scalar addition over secp256k1 order of 2 key secrets or an integer scalar. Returns a new private key with
+        network and compressed attributes from first key.
 
-        :param other: Private Key class
-        :type other: Key
+        :param other: Private Key or integer scalar
+        :type other: Key, int
 
         :return: Key
         """
-        assert self.is_private
-        assert isinstance(other, Key)
-        assert other.is_private
-        return Key((self.secret + other.secret) % secp256k1_n, self.network, self.compressed)
+        if not self.is_private:
+            raise BKeyError("Key addition requires a private key")
+        if isinstance(other, Key):
+            if not other.is_private:
+                raise BKeyError("Key addition requires a private key operand")
+            other_secret = other.secret
+        elif isinstance(other, int) and not isinstance(other, bool):
+            other_secret = other
+        else:
+            raise TypeError("Key addition operand must be a Key or integer")
+        secret = (self.secret + other_secret) % secp256k1_n
+        if not secret:
+            raise BKeyError("Key addition resulted in a zero private key")
+        return Key(secret, self.network, self.compressed)
 
     def __sub__(self, other):
         """
-        Scalar substraction over secp256k1 order of 2 keys secrets. Returns a new private key with network and
-        compressed attributes from first key.
+        Scalar subtraction over secp256k1 order of 2 key secrets or an integer scalar. Returns a new private key with
+        network and compressed attributes from first key.
 
-        :param other: Private Key class
-        :type other: Key
+        :param other: Private Key or integer scalar
+        :type other: Key, int
 
         :return: Key
         """
-        assert self.is_private
-        assert isinstance(other, Key)
-        assert other.is_private
-        return Key((self.secret - other.secret) % secp256k1_n, self.network, self.compressed)
+        if not self.is_private:
+            raise BKeyError("Key subtraction requires a private key")
+        if isinstance(other, Key):
+            if not other.is_private:
+                raise BKeyError("Key subtraction requires a private key operand")
+            other_secret = other.secret
+        elif isinstance(other, int) and not isinstance(other, bool):
+            other_secret = other
+        else:
+            raise TypeError("Key subtraction operand must be a Key or integer")
+        secret = (self.secret - other_secret) % secp256k1_n
+        if not secret:
+            raise BKeyError("Key subtraction resulted in a zero private key")
+        return Key(secret, self.network, self.compressed)
 
     def __mul__(self, other):
         """
-        Scalar multiplication over secp256k1 order of 2 keys secrets. Returns a new private key with network and
-        compressed attributes from first key.
+        Scalar multiplication over secp256k1 order of a key secret and an integer scalar or key secret. Returns a new
+        private key with network and compressed attributes from this key.
 
-        :param other: Private Key class
-        :type other: Key
+        :param other: Private Key or integer scalar
+        :type other: Key, int
 
         :return: Key
         """
-        assert isinstance(other, Key)
-        assert self.secret
-        assert other.is_private
-        return Key((self.secret * other.secret) % secp256k1_n, self.network, self.compressed)
+        if not self.is_private:
+            raise BKeyError("Key multiplication requires a private key")
+        if isinstance(other, Key):
+            if not other.is_private:
+                raise BKeyError("Key multiplication requires a private key operand")
+            other_secret = other.secret
+        elif isinstance(other, int) and not isinstance(other, bool):
+            other_secret = other
+        else:
+            raise TypeError("Key multiplication operand must be a Key or integer")
+        secret = (self.secret * other_secret) % secp256k1_n
+        if not secret:
+            raise BKeyError("Key multiplication resulted in a zero private key")
+        return Key(secret, self.network, self.compressed)
 
     def __rmul__(self, other):
         return self * other
@@ -2234,7 +2269,10 @@ class HDKey(Key):
                 if index < 0:
                     raise BKeyError("Could not parse path. Index must be a positive integer.")
                 if first_public or not key.is_private:
-                    key = key.child_public(index=index, network=network)  # TODO hardened=hardened key?
+                    if hardened:
+                        raise BKeyError("Cannot derive hardened key from public key, path level %d' is hardened" %
+                                        index)
+                    key = key.child_public(index=index, network=network)
                     first_public = False
                 else:
                     key = key.child_private(index=index, hardened=hardened, network=network)
@@ -2327,7 +2365,7 @@ class HDKey(Key):
         >>> ck.child_index
         10
 
-        :param index: Key index number
+        :param index: Key index number. An index of 0x80000000 or higher always gives a hardened child, as in BIP32
         :type index: int
         :param hardened: Specify if a key must be hardened (True) or normal (False)
         :type hardened: bool
@@ -2341,7 +2379,7 @@ class HDKey(Key):
             network = self.network.name
         if not self.is_private:
             raise BKeyError("Need a private key to create child private key")
-        if hardened:
+        if hardened or index >= 0x80000000:
             index |= 0x80000000
             data = b'\0' + self.private_byte + index.to_bytes(4, 'big')
         else:
@@ -2387,7 +2425,7 @@ class HDKey(Key):
         """
         if network is None:
             network = self.network.name
-        if index > 0x80000000:
+        if index >= 0x80000000:
             raise BKeyError("Cannot derive hardened key from public private key. Index must be less than 0x80000000")
         data = self.public_byte + index.to_bytes(4, 'big')
         key, chain = self._key_derivation(data)
@@ -2443,6 +2481,8 @@ class HDKey(Key):
         """
         sig = super(HDKey, self).sign_message(message, use_rfc6979, k, hash_type, force_canonical=force_canonical)
         sig.witness_type = self.witness_type
+        if self.witness_type != 'legacy' and not self.compressed:
+            raise BKeyError("Cannot sign segwit message with uncompressed key")
         return sig
 
 
@@ -2586,7 +2626,8 @@ class Signature(object):
         :type k: int
         :param hash_type: Specific hash type, default is SIGHASH_ALL
         :type hash_type: int
-        :param prehashed: Wheter the message / txid provided was already prehashed with the Double SHA 256 for instance. Default is True if message size is 32 else False, if set to False the message will be hashed with double_sha256 by this create method.
+        :param prehashed: Whether the message / txid provided was already prehashed with the Double SHA 256 for
+        instance. Default is True if message size is 32 else False, if set to False the message will be hashed with double_sha256 by this create method.
         :type prehashed: bool
         :param force_canonical: Ignored, signatures always have a canonical (low) s value. Kept for backward compatibility.
         :type force_canonical: bool
@@ -2614,7 +2655,8 @@ class Signature(object):
         else:
             # RFC6979 nonce, with 32 random bytes as extra data if use_rfc6979 is False (RFC6979 section 3.6)
             r, s, recid = _secp256k1_sign(message_bytes, private.secret, None if use_rfc6979 else os.urandom(32))
-        return Signature(r, s, message, public_key=pub_key, hash_type=hash_type, recid=recid, network=network)
+        return Signature(r, s, message, public_key=pub_key, hash_type=hash_type, recid=recid, network=network,
+                         compressed=pub_key.compressed)
 
     def __init__(self, r, s, message=None, secret=None, signature=None, der_signature=None, public_key=None, k=None,
                  hash_type=SIGHASH_ALL, compressed=True, recid=0, witness_type=None, network=None):

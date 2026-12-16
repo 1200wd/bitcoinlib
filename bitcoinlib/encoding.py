@@ -20,7 +20,7 @@
 
 import math
 import numbers
-from copy import deepcopy
+from copy import deepcopy, copy
 import hashlib
 import unicodedata
 from bitcoinlib.main import *
@@ -597,7 +597,8 @@ def addr_base58_to_pubkeyhash(address, as_hex=False):
     check = address[-4:]
     pkh = address[:-4]
     checksum = double_sha256(pkh)[0:4]
-    assert (check == checksum), "Invalid address, checksum incorrect"
+    if check != checksum:
+        raise EncodingError("Invalid address, checksum incorrect")
     if as_hex:
         return pkh.hex()[2:]
     else:
@@ -1070,16 +1071,14 @@ class Quantity:
         # Metric prefixes according to BIPM, the International System of Units (SI) in 10**3 steps
         self.prefix_list = list('yzafpnμm1kMGTPEZY')
         self.base = self.prefix_list.index('1')
-        assert value >= 0
-
         self.absolute = value
         self.units = units
         self.precision = precision
-        while value != 0 and (value < 1 or value > 1000) and 0 < self.base < len(self.prefix_list)-1:
-            if value > 1000:
+        while value != 0 and (abs(value) < 1 or abs(value) > 1000) and 0 < self.base < len(self.prefix_list)-1:
+            if abs(value) > 1000:
                 self.base += 1
                 value /= 1000.0
-            elif value < 1000:
+            elif abs(value) < 1:
                 self.base -= 1
                 value *= 1000.0
         self.value = value

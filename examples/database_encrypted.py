@@ -18,9 +18,20 @@ os.environ['DB_FIELD_ENCRYPTION_KEY'] = '11223344556677889900aabbccddeeff1122334
 # os.environ['DB_FIELD_ENCRYPTION_KEY'] = hashlib.sha256(bytes(pwd, 'utf8')).hexdigest()
 
 from bitcoinlib.wallets import wallet_create_or_open
+from bitcoinlib.db import Db
+from sqlalchemy.sql import text
 
-wallet = wallet_create_or_open('wallet_private_keys_encrypted')
+db = 'encrypted.sqlite'
+
+wallet = wallet_create_or_open('wallet_private_keys_encrypted', db_uri=db)
 wallet.new_key()
 wallet.info()
-print(wallet.main_key.wif)
 
+print(f"\nWallet has this private key {wallet.main_key.wif}")
+
+
+print("\nPrivate key data is stored encrypted. This should output random data and no private wif's:")
+db = Db(db_uri=db)
+res = db.session.execute(text("SELECT wif FROM keys WHERE wallet_id= %d LIMIT 5" % wallet.wallet_id))
+for row in res:
+    print(row[0])

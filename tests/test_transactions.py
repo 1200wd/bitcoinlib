@@ -154,6 +154,86 @@ class TestTransactionOutputs(unittest.TestCase):
         self.assertRaisesRegex(ValueError, r"Value uses different network \(bitcoin\) then supplied network: testnet",
                                Output, '1 BTC', address=HDKey(network='testnet').address(), network='testnet')
 
+    def test_transaction_output_witness_versions(self):
+        # BIP350 test vectors: the locking script is OP_n <witness program>
+        for address, lock_script in [
+            ('bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4', '0014751e76e8199196d454941c45d1b3a323f1433bd6'),
+            ('tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7',
+             '00201863143c14c5166804bd19203356da136c985678cd4d27a1b8c6329604903262'),
+            ('tb1pqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesf3hn0c',
+             '5120000000c4a5cad46221b2a187905e5266362b99d5e91c6ce24d165dab93e86433'),
+            ('bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0',
+             '512079be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'),
+        ]:
+            network = 'testnet' if address.startswith('tb1') else 'bitcoin'
+            witver = 0 if lock_script[:2] == '00' else int(lock_script[:2], 16) - 80
+            to = Output(1000, address, network=network)
+            self.assertEqual(to.lock_script.hex(), lock_script)
+            self.assertEqual(to.witver, witver)
+            to = Output(1000, Address.parse(address), network=network)
+            self.assertEqual(to.lock_script.hex(), lock_script)
+            self.assertEqual(to.address, address)
+            t = Transaction(network=network)
+            t.add_output(1000, address)
+            self.assertEqual(t.outputs[0].lock_script.hex(), lock_script)
+            # Locking script to address and back
+            to = Output(1000, lock_script=lock_script, network=network)
+            self.assertEqual(to.address, address)
+            self.assertEqual(Output(1000, to.address, network=network).lock_script.hex(), lock_script)
+
+    def test_transaction_output_witness_versions_unknown(self):
+        # Witness programs without spending rules: BIP350 test vectors and other version and length pairs.
+        # Anyone can spend an output to these addresses, so no locking script is created for them.
+        for address, lock_script in [
+            ('bc1pw508d6qejxtdg4y5r3zarvary0c5xw7kw508d6qejxtdg4y5r3zarvary0c5xw7kt5nd6y',
+             '5128751e76e8199196d454941c45d1b3a323f1433bd6751e76e8199196d454941c45d1b3a323f1433bd6'),
+            ('bc1sw50qgdz25j', '6002751e'),
+            ('bc1zw508d6qejxtdg4y5r3zarvaryvaxxpcs', '5210751e76e8199196d454941c45d1b3a323'),
+            ('bc1pw508d6qejxtdg4y5r3zarvary0c5xw7kj9wkru', '5114751e76e8199196d454941c45d1b3a323f1433bd6'),
+            ('bc1zw508d6qejxtdg4y5r3zarvary0c5xw7k0w7t5p', '5214751e76e8199196d454941c45d1b3a323f1433bd6'),
+            ('bc1z0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vq2tdauy',
+             '522079be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'),
+            ('bc1sw508d6qejxtdg4y5r3zarvary0c5xw7kw508d6qejxtdg4y5r3zarvary0c5xw7kzps3ud',
+             '6028751e76e8199196d454941c45d1b3a323f1433bd6751e76e8199196d454941c45d1b3a323f1433bd6'),
+            ('bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzc9sswc',
+             '512179be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f8179801'),
+            ('bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hczue302p9',
+             '511f79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f817'),
+        ]:
+            self.assertRaisesRegex(TransactionError, "has no spending rules", Output, 1000, address)
+            t = Transaction()
+            self.assertRaisesRegex(TransactionError, "has no spending rules", t.add_output, 1000, address)
+            self.assertFalse(t.outputs)
+            # Without strict no locking script is created, as for other address types
+            to = Output(1000, address, strict=False)
+            self.assertEqual(to.script_type, 'unknown')
+            self.assertEqual(to.lock_script, b'')
+            # An output with this locking script can still be created and parsed
+            to = Output(1000, address, lock_script=lock_script)
+            self.assertEqual(to.lock_script.hex(), lock_script)
+            self.assertEqual(to.witver, int(lock_script[:2], 16) - 80)
+            to = Output(1000, lock_script=lock_script)
+            self.assertEqual(to.script_type, 'unknown')
+            if len(lock_script) // 2 - 2 in [20, 32, 40]:
+                self.assertEqual(to.address, address)
+
+        # The program of a taproot output is not the hash of a public key
+        self.assertRaisesRegex(TransactionError, "has no spending rules", Output, 1000,
+                               public_key=HDKey().public_hex, script_type='p2tr')
+
+        # Parse a transaction with outputs of witness version 1 and 2
+        t = Transaction()
+        t.add_input(prev_txid='00' * 32, output_n=0, keys=HDKey().public_hex, witness_type='segwit')
+        for lock_script in ['5114751e76e8199196d454941c45d1b3a323f1433bd6',
+                            '522079be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798',
+                            '512079be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798']:
+            t.add_output(1000, lock_script=lock_script)
+        t2 = Transaction.parse_hex(t.raw_hex())
+        self.assertEqual([(o.script_type, o.witver, o.address) for o in t2.outputs], [
+            ('unknown', 1, 'bc1pw508d6qejxtdg4y5r3zarvary0c5xw7kj9wkru'),
+            ('unknown', 2, 'bc1z0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vq2tdauy'),
+            ('p2tr', 1, 'bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0')])
+
     def test_transaction_output_witness_types(self):
         k = HDKey(witness_type='segwit')
         o = Output(10000, k)
@@ -305,6 +385,36 @@ class TestTransactions(unittest.TestCase):
         # See txid 1ec28c925df0079ead9976d38165909ccb3580a428ce069ee13e63879df0c2fc
         t.sign(pk1, 0)
         t.sign(pk2.private_byte, 1)
+        self.assertTrue(t.verify())
+
+    def test_transactions_sign_skip_unsignable_inputs(self):
+        # Signing all inputs skips inputs which can not be signed with the given keys, and signs the other inputs
+        pk1 = HDKey('xprvA3PZhxgsb5cogy52pm8eJf21gW2epoetxdCZxpmBWddViHmB7wgR4apQVxRHmyngapZ14pBzWSCP6sztWn8EaMmnwZaj'
+                    'fs7oS6rZDYdnrwh')
+        pk2 = HDKey('xprvA3PZhxgsb5cojKHWdGGFBNut51QbAe5arWb7s7cJ9cT6zThQJFvYKKZDcmFirWJVVHgRYzqLc9XnuDMrP3Qwy8sK8Zu5'
+                    'MisgvXVtGdwDhrH')
+        utxo_hash = '0177ac29fa8b2960051321c730c6f15017503aa5b9c1dd2d61e7286e366fbaba'
+
+        def new_transaction():
+            input1 = Input(prev_txid=utxo_hash, output_n=0, keys=pk1.public_byte, index_n=0, witness_type='legacy')
+            input2 = Input(prev_txid=utxo_hash, output_n=1, keys=pk2.public_byte, index_n=1, witness_type='legacy')
+            output1 = Output(value=900000, address='1J3pt9koWJZTo2jarg98RL89iJqff9Kobp')
+            output2 = Output(value=150000, address='1Ht9iDJ3FjwweQNuj451QVL6RAP5qxadFb')
+            return Transaction(inputs=[input1, input2], outputs=[output1, output2])
+
+        # Only the key of the second input
+        t = new_transaction()
+        t.sign(pk2, fail_on_unknown_key=False)
+        self.assertEqual([len(inp.signatures) for inp in t.inputs], [0, 1])
+        t.sign(pk1, fail_on_unknown_key=False)
+        self.assertEqual([len(inp.signatures) for inp in t.inputs], [1, 1])
+        self.assertTrue(t.verify())
+
+        # First input is already signed with a key which is given again
+        t = new_transaction()
+        t.sign(pk1, 0)
+        t.sign([pk1, pk2], fail_on_unknown_key=False)
+        self.assertEqual([len(inp.signatures) for inp in t.inputs], [1, 1])
         self.assertTrue(t.verify())
 
     def test_transaction_parse_short_signature(self):
@@ -1062,6 +1172,49 @@ class TestTransactions(unittest.TestCase):
         self.assertEqual([o.lock_script for o in t.outputs], [b'ec', b'ec'])
         self.assertEqual(Input('11' * 32, 0, locking_script=b'ec').locking_script, b'ec')
 
+    def test_transaction_save_contains_no_private_keys(self):
+        # Build, fund and sign a legacy transaction with a known key
+        k = HDKey()
+        t = Transaction()
+        t.add_input('aa' * 32, 0, value=1500, keys=k)
+        t.add_output(1000, k.address())
+        t.sign(k)
+
+        t.save()
+        t2 = t.load(t.txid)
+        blob = pickle.dumps(t2)
+
+        # The raw serialized form must not contain the secret, its hex, or the WIF
+        for secret_repr in (k.private_byte, k.private_hex.encode(),
+                            k.wif_key().encode()):
+            self.assertNotIn(secret_repr, blob)
+
+        # Loaded copy must still verify from raw hex (signatures live in the tx itself)
+        self.assertTrue(t2.verify())
+
+    def test_transaction_save_input_script_contains_no_private_keys(self):
+        # A p2sh-segwit input keeps the parsed unlocking script, whose key and signature lists are shared with the input
+        k = HDKey(witness_type='p2sh-segwit')
+        t = Transaction(witness_type='segwit')
+        t.add_input('aa' * 32, 0, value=1500, keys=k, witness_type='p2sh-segwit')
+        t.add_output(1000, k.address())
+        t.sign(k)
+        inp = t.inputs[0]
+        t2 = Transaction(witness_type='segwit')
+        t2.add_input('aa' * 32, 0, value=1500, signatures=[inp.signatures[0]], unlocking_script=inp.unlocking_script,
+                     witnesses=inp.witnesses, witness_type='p2sh-segwit')
+        t2.add_output(1000, k.address())
+        self.assertIsNotNone(t2.inputs[0].script.signatures[0].secret)
+
+        t3 = pickle.loads(pickle.dumps(t2.public()))
+        script = t3.inputs[0].script
+        self.assertFalse([key for key in script.keys if key.is_private])
+        self.assertTrue(script.signatures)
+        for sig in script.signatures:
+            self.assertIsNone(sig.secret)
+            self.assertIsNone(sig.k)
+        self.assertEqual(t3.raw_hex(), t2.raw_hex())
+
 
 class TestTransactionsScripts(unittest.TestCase, CustomAssertions):
 
@@ -1567,6 +1720,21 @@ class TestTransactionsMultisig(unittest.TestCase):
         self.assertEqual(len(t.inputs[0].signatures), 1)
         t.sign(self.pk1)  # Sign again with same key
         self.assertEqual(len(t.inputs[0].signatures), 1)
+
+    def test_transaction_multisig_sign_with_already_signed_key(self):
+        # A key which already signed does not stop the other given keys from signing
+        t = Transaction(network='testnet')
+        t.add_input(self.utxo_prev_tx, self.utxo_output_n,
+                    [self.pk1.public_byte, self.pk2.public_byte, self.pk3.public_byte, self.pk4.public_byte,
+                     self.pk5.public_byte], script_type='p2sh_multisig', sigs_required=3, witness_type='legacy')
+
+        t.add_output(100000, 'mi1Lxs5boL6nDM3teraP3moVfLXJXWrWSK')
+        t.add_output(self.utxo_tbtcleft - 110000, '2Mt1veesS36nYspXhkMXYKGHRAbtEYF6b8W')
+
+        t.sign(self.pk1)
+        t.sign([self.pk1, self.pk2, self.pk3])
+        self.assertEqual(len(t.inputs[0].signatures), 3)
+        self.assertTrue(t.verify())
 
     def test_transaction_multisig_sign_extra_sig(self):
         t = Transaction(network='testnet')
