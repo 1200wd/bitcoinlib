@@ -21,6 +21,7 @@
 import unittest
 from bitcoinlib.transactions import *
 from bitcoinlib.keys import HDKey, BKeyError
+from bitcoinlib.encoding import EncodingError, hash160
 from tests.test_custom import CustomAssertions
 
 
@@ -180,6 +181,91 @@ class TestTransactionOutputs(unittest.TestCase):
             to = Output(1000, lock_script=lock_script, network=network)
             self.assertEqual(to.address, address)
             self.assertEqual(Output(1000, to.address, network=network).lock_script.hex(), lock_script)
+
+    def test_transaction_output_address_is_authoritative_with_public_key(self):
+        public_key = '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'
+        for address, lock_script in [
+            ('1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH',
+             '76a914751e76e8199196d454941c45d1b3a323f1433bd688ac'),
+            ('bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4',
+             '0014751e76e8199196d454941c45d1b3a323f1433bd6'),
+            ('bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0',
+             '512079be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'),
+        ]:
+            with self.subTest(address=address):
+                output = Output(1000, address, public_key=public_key)
+                self.assertEqual(output.lock_script.hex(), lock_script)
+                self.assertEqual(output.public_key.hex(), public_key)
+
+        taproot_address = 'bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0'
+        output = Output(1000, Address.parse(taproot_address), public_key=public_key)
+        self.assertEqual(output.lock_script.hex(),
+                         '512079be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798')
+
+    def test_transaction_output_address_validation_cannot_be_bypassed(self):
+        public_key = '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'
+        unknown_address = 'bc1z0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vq2tdauy'
+        unknown_lock_script = '522079be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'
+        with self.assertRaisesRegex(TransactionError, 'has no spending rules'):
+            Output(1000, unknown_address, public_key=public_key)
+        output = Output(1000, unknown_address, public_key=public_key, lock_script=unknown_lock_script)
+        self.assertEqual(output.lock_script.hex(), unknown_lock_script)
+        with self.assertRaises(TransactionError):
+            Output(1000, unknown_address, lock_script='512079be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798')
+
+        with self.assertRaises(EncodingError):
+            Output(1000, 'not a bitcoin address', public_key=public_key)
+        with self.assertRaises(BKeyError):
+            Output(1000, 'tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7',
+                   public_key=public_key, network='bitcoin')
+        testnet_address = Address.parse('tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7')
+        with self.assertRaises(TransactionError):
+            Output(1000, testnet_address, public_key=public_key, network='bitcoin')
+
+    def test_transaction_output_rejects_conflicting_address_metadata(self):
+        address = 'bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0'
+        lock_script = '512079be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'
+        output = Output(1000, address, public_hash=bytes.fromhex(lock_script[4:]), lock_script=lock_script,
+                        script_type='p2tr', witver=1, encoding='bech32', witness_type='taproot')
+        self.assertEqual(output.lock_script.hex(), lock_script)
+        self.assertEqual(output.script_type, 'p2tr')
+        for kwargs in [
+            {'lock_script': '0014751e76e8199196d454941c45d1b3a323f1433bd6'},
+            {'public_hash': b'\x00' * 32},
+            {'script_type': 'p2wpkh'},
+            {'encoding': 'base58'},
+            {'witver': 2},
+            {'witness_type': 'legacy'},
+        ]:
+            with self.subTest(kwargs=kwargs), self.assertRaises(TransactionError):
+                Output(1000, address, **kwargs)
+
+    def test_transaction_output_preserves_matching_p2pk_locking_script(self):
+        vectors = [
+            ('1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH',
+             '0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'),
+            ('12EncLsg14DTP63aqNcykbG4dNSd7c7ipK',
+             '04cc090a4ede41ce9a1b57ccfa1454e0bad8fbf37c9de615d4209ce376e9842a'
+             '489db3563f7b5e399cf2bb17b4d21d7eb63c7e4969e5e59fbdfec325d5de814870'),
+        ]
+        for address, public_key in vectors:
+            with self.subTest(address=address):
+                public_key_bytes = bytes.fromhex(public_key)
+                lock_script = bytes([len(public_key_bytes)]) + public_key_bytes + b'\xac'
+                output = Output(1000, address, lock_script=lock_script)
+                self.assertEqual(output.lock_script, lock_script)
+                self.assertEqual(output.script_type, 'p2pk')
+                self.assertEqual(output.public_key, public_key_bytes)
+                self.assertEqual(output.public_hash, hash160(public_key_bytes))
+
+        uncompressed_key = bytes.fromhex(vectors[1][1])
+        uncompressed_script = bytes([len(uncompressed_key)]) + uncompressed_key + b'\xac'
+        compressed_key = bytes.fromhex(vectors[0][1])
+        compressed_script = bytes([len(compressed_key)]) + compressed_key + b'\xac'
+        with self.assertRaisesRegex(TransactionError, 'Locking script conflicts'):
+            Output(1000, vectors[0][0], lock_script=uncompressed_script)
+        with self.assertRaisesRegex(TransactionError, 'Locking script conflicts'):
+            Output(1000, vectors[1][0], lock_script=compressed_script, strict=False)
 
     def test_transaction_output_witness_versions_unknown(self):
         # Witness programs without spending rules: BIP350 test vectors and other version and length pairs.

@@ -20,6 +20,7 @@
 
 import unittest
 import logging
+from types import SimpleNamespace
 try:
     import mysql.connector
     import psycopg
@@ -1024,6 +1025,40 @@ class TestServiceCache(unittest.TestCase):
         if not srv.results_cache_n:
             self.skipTest('Transaction not indexed for selected provider')
         self.assertEqual(t.index, 5)
+
+    def test_service_cache_parse_p2pk_output(self):
+        public_key = bytes.fromhex(
+            '04cc090a4ede41ce9a1b57ccfa1454e0bad8fbf37c9de615d4209ce376e9842a'
+            '489db3563f7b5e399cf2bb17b4d21d7eb63c7e4969e5e59fbdfec325d5de814870'
+        )
+        lock_script = bytes([len(public_key)]) + public_key + b'\xac'
+        cached_transaction = SimpleNamespace(
+            locktime=0,
+            version=1,
+            network_name='bitcoin',
+            fee=0,
+            txid=bytes.fromhex('85249ed3a9526b980e9b7c37b0be9a8fb6bd4462418d7dd808ad702a00777577'),
+            date=None,
+            confirmations=0,
+            block_height=128594,
+            witness_type=SimpleNamespace(value='legacy'),
+            index=0,
+            nodes=[SimpleNamespace(
+                is_input=False,
+                value=5000200000,
+                address='12EncLsg14DTP63aqNcykbG4dNSd7c7ipK',
+                script=lock_script,
+                spent=False,
+                index_n=0,
+                ref_txid=None,
+                ref_index_n=None,
+            )],
+        )
+
+        transaction = Cache._parse_db_transaction(cached_transaction)
+        self.assertEqual(transaction.outputs[0].address, '12EncLsg14DTP63aqNcykbG4dNSd7c7ipK')
+        self.assertEqual(transaction.outputs[0].script_type, 'p2pk')
+        self.assertEqual(transaction.outputs[0].lock_script, lock_script)
 
 
 class TestServiceSoChain(unittest.TestCase):

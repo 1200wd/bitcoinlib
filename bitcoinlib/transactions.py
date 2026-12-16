@@ -25,7 +25,7 @@ import random
 from io import BytesIO
 from bitcoinlib.encoding import *
 # from bitcoinlib.config.opcodes import *
-from bitcoinlib.keys import HDKey, Key, deserialize_address, Address, sign, verify, Signature
+from bitcoinlib.keys import HDKey, Key, BKeyError, deserialize_address, Address, sign, verify, Signature
 from bitcoinlib.networks import Network
 from bitcoinlib.values import Value, value_to_satoshi
 from bitcoinlib.scripts import Script
@@ -590,8 +590,8 @@ class Output(object):
     """
 
     def __init__(self, value, address='', public_hash=b'', public_key=b'', lock_script=b'', spent=False,
-                 output_n=0, script_type=None, witver=0, encoding=None, spending_txid='', spending_index_n=None,
-                 strict=True, change=None, witness_type=None, network=DEFAULT_NETWORK):
+                 output_n=0, script_type=None, witver=None, encoding=None, spending_txid='', spending_index_n=None,
+                 strict=True, change=None, witness_type=None, network=None):
         """
         Create a new transaction output
         
@@ -641,13 +641,21 @@ class Output(object):
                                    "creating output")
 
         self.change = change
-        self.network = network
-        if not isinstance(network, Network):
-            self.network = Network(network)
-        self.value = value_to_satoshi(value, network=network)
+        network_provided = network is not None
+        if network is None:
+            network = address.network if isinstance(address, (Address, HDKey)) else DEFAULT_NETWORK
+        self.network = network if isinstance(network, Network) else Network(network)
+        self.value = value_to_satoshi(value, network=self.network.name)
         self.lock_script = b'' if lock_script is None else \
             lock_script if isinstance(lock_script, bytes) else to_bytes(lock_script)
+        input_lock_script = self.lock_script
         self.public_hash = to_bytes(public_hash)
+        input_public_hash = self.public_hash
+        input_script_type = script_type
+        input_witver = witver
+        input_encoding = encoding
+        input_witness_type = witness_type
+        input_public_key = to_bytes(public_key)
         if isinstance(address, Address):
             self._address = address.address
             self._address_obj = address
@@ -657,8 +665,6 @@ class Output(object):
             public_key = address.public_byte
             if not script_type:
                 script_type = script_type_default(address.witness_type, address.multisig, True)
-            # self.public_hash = address.hash160
-            # self.witness_type = address.witness_type
         else:
             self._address = address
             self._address_obj = None
@@ -670,15 +676,15 @@ class Output(object):
         self.spent = spent
         self.output_n = output_n
         self.script = Script.parse_bytes(self.lock_script, strict=strict, is_locking=True)
-        self.witver = witver
+        self.witver = 0 if witver is None else witver
         self.witness_type = witness_type
 
         if self._address_obj:
+            if network_provided and self.network.name != self._address_obj.network.name:
+                raise TransactionError("Network for output address %s is different from transaction network. %s not "
+                                       "in %s" % (self._address, self.network.name, [self._address_obj.network.name]))
             self.script_type = self._address_obj.script_type if script_type is None else script_type
-            # if not script_type:
-            #     script_type = script_type_default(address.witness_type, address.multisig, True)
             self.public_hash = self._address_obj.hash_bytes
-            self.network = self._address_obj.network
             self.encoding = self._address_obj.encoding
             self.witness_type = self._address_obj.witness_type
             self.witver = self._address_obj.witver
@@ -693,48 +699,99 @@ class Output(object):
                 if not (self.witver == 1 and len(self.public_hash) == 32):
                     self.script_type = 'unknown'
 
-        if self.public_key and not self.public_hash:
-            self.public_hash = hash160(self.public_key)
-        elif self._address and (not self.public_hash or not self.script_type or not self.encoding):
-            address_dict = deserialize_address(self._address, self.encoding, self.network.name)
-            if address_dict['script_type'] and not script_type:
-                self.script_type = address_dict['script_type']
-            if not self.script_type:
-                raise TransactionError("Could not determine script type of address %s" % self._address)
-            self.encoding = address_dict['encoding']
+        if self._address and not isinstance(address, HDKey):
+            address_dict = deserialize_address(self._address)
             network_guesses = address_dict['networks']
             if self.network.name not in network_guesses:
-                raise TransactionError("Network for output address %s is different from transaction network. %s not "
-                                       "in %s" % (self._address, self.network.name, network_guesses))
-            # if address_dict['network'] and self.network.name != address_dict['network']:
-            #     raise TransactionError("Address %s is from %s network and transaction from %s network" %
-            #                            (self._address, address_dict['network'], self.network.name))
-            self.public_hash = address_dict['public_key_hash_bytes']
-            self.witness_type = address_dict['witness_type']
-            self.witver = address_dict['witver'] or 0
-        if not self.encoding:
-            self.encoding = 'bech32'
-            if self.script_type in ['p2pkh', 'p2sh', 'p2pk'] or self.witness_type == 'legacy':
-                self.encoding = 'base58'
-            else:
-                self.witness_type = 'segwit'
+                raise BKeyError("Network %s not found in extracted networks %s" %
+                                (self.network.name, network_guesses))
 
-        if self.script_type is None:
-            self.script_type = 'p2pkh'
-            if self.encoding == 'bech32':
-                self.script_type = 'p2wpkh'
-        if self.script_type == 'p2tr' and not self.witver:
-            self.witver = 1
-        if not self.script and strict and (self.public_hash or self.public_key):
-            if self.witver and not (self.witver == 1 and len(self.public_hash) == 32):
+            address_script_type = address_dict['script_type']
+            address_witver = address_dict['witver'] or 0
+            address_public_hash = address_dict['public_key_hash_bytes']
+            p2pk_public_key = None
+            if input_lock_script and self.script.script_types == ['p2pk'] and len(self.script.keys) == 1:
+                candidate_public_key = self.script.keys[0].public_byte
+                candidate_lock_script = bytes([len(candidate_public_key)]) + candidate_public_key + b'\xac'
+                if (address_dict['encoding'] == 'base58' and address_script_type == 'p2pkh' and
+                        len(candidate_public_key) in (33, 65) and input_lock_script == candidate_lock_script and
+                        hash160(candidate_public_key) == address_public_hash):
+                    p2pk_public_key = candidate_public_key
+
+            if input_public_hash and input_public_hash != address_public_hash:
+                raise TransactionError("Public hash conflicts with output address %s" % self._address)
+            if input_script_type is not None and input_script_type != address_script_type and not (
+                    p2pk_public_key and input_script_type == 'p2pk'):
+                raise TransactionError("Script type conflicts with output address %s" % self._address)
+            if input_witver is not None and input_witver != address_witver:
+                raise TransactionError("Witness version conflicts with output address %s" % self._address)
+            if input_encoding is not None and input_encoding != address_dict['encoding']:
+                raise TransactionError("Encoding conflicts with output address %s" % self._address)
+            if input_witness_type is not None and input_witness_type != address_dict['witness_type']:
+                raise TransactionError("Witness type conflicts with output address %s" % self._address)
+
+            if address_dict['encoding'] == 'bech32':
+                address_lock_script = address_dict['raw']
+            elif p2pk_public_key:
+                address_lock_script = input_lock_script
+            else:
+                address_lock_script = Script(script_types=[address_script_type],
+                                             public_hash=address_public_hash).as_bytes()
+            if input_lock_script and input_lock_script != address_lock_script:
+                raise TransactionError("Locking script conflicts with output address %s" % self._address)
+
+            self.script_type = 'p2pk' if p2pk_public_key else address_script_type
+            self.public_hash = address_public_hash
+            self.encoding = address_dict['encoding']
+            self.witness_type = address_dict['witness_type']
+            self.witver = address_witver
+            if input_public_key:
+                if p2pk_public_key and input_public_key != p2pk_public_key:
+                    raise TransactionError("Public key conflicts with locking script for output address %s" %
+                                           self._address)
+                self.public_key = input_public_key
+            elif p2pk_public_key:
+                self.public_key = p2pk_public_key
+
+            if not input_lock_script and strict and self.witver and not (
+                    self.witver == 1 and len(self.public_hash) == 32):
                 raise TransactionError("Cannot create locking script for witness version %d with a %d byte program: it "
                                        "has no spending rules, so anyone can spend this output. Please provide the "
                                        "locking script to create it anyway" % (self.witver, len(self.public_hash)))
-            self.script = Script(script_types=[self.script_type], public_hash=self.public_hash, keys=[self.public_key])
-            self.lock_script = self.script.serialize()
-            if not self.script:
-                raise TransactionError("Unknown output script type %s, please provide locking script" %
-                                       self.script_type)
+            if input_lock_script or self.witver == 0 or (self.witver == 1 and len(self.public_hash) == 32):
+                self.lock_script = address_lock_script
+                if not p2pk_public_key:
+                    self.script = Script.parse_bytes(self.lock_script, strict=strict, is_locking=True)
+            else:
+                self.lock_script = b''
+                self.script = Script()
+        else:
+            if self.public_key and not self.public_hash:
+                self.public_hash = hash160(self.public_key)
+            if not self.encoding:
+                self.encoding = 'bech32'
+                if self.script_type in ['p2pkh', 'p2sh', 'p2pk'] or self.witness_type == 'legacy':
+                    self.encoding = 'base58'
+                else:
+                    self.witness_type = 'segwit'
+
+            if self.script_type is None:
+                self.script_type = 'p2pkh'
+                if self.encoding == 'bech32':
+                    self.script_type = 'p2wpkh'
+            if self.script_type == 'p2tr' and not self.witver:
+                self.witver = 1
+            if not self.script and strict and (self.public_hash or self.public_key):
+                if self.witver and not (self.witver == 1 and len(self.public_hash) == 32):
+                    raise TransactionError("Cannot create locking script for witness version %d with a %d byte program: it "
+                                           "has no spending rules, so anyone can spend this output. Please provide the "
+                                           "locking script to create it anyway" % (self.witver, len(self.public_hash)))
+                self.script = Script(script_types=[self.script_type], public_hash=self.public_hash,
+                                     keys=[self.public_key])
+                self.lock_script = self.script.serialize()
+                if not self.script:
+                    raise TransactionError("Unknown output script type %s, please provide locking script" %
+                                           self.script_type)
         self.spending_txid = spending_txid
         self.spending_index_n = spending_index_n
         # if self.script_type != 'nulldata' and value < self.network.dust_amount:
