@@ -294,7 +294,10 @@ def change_base(chars, base_from, base_to, min_length=0, output_even=None, outpu
             output = [code_str[0]] + output
 
     if not output_as_list and isinstance(output, list):
-        output = 0 if not len(output) else b''.join([bytes([c]) for c in output])
+        if not output and base_from == 58 and base_to == 256:
+            output = b''
+        else:
+            output = 0 if not len(output) else b''.join([bytes([c]) for c in output])
     if base_to == 10:
         return int(0) or (output != '' and int(output))
 

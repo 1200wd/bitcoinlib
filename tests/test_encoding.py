@@ -54,6 +54,23 @@ class TestEncodingMethodsChangeBase(unittest.TestCase):
         self.assertEqual(b'\x00\xd7{\xf7b\x8c\x19\xe6\x99\x01\r)xz)\xaf\xcf\x8e\x92\xadZ\x05=U\xd7',
                          change_base('1LeNnaRtV52nNtZXvtw6PaGKpk46hU1Xmx', 58, 256))
 
+    def test_change_base_b58_empty(self):
+        for empty_value in ('', b'', []):
+            with self.subTest(empty_value=empty_value):
+                self.assertEqual(b'', change_base(empty_value, 58, 256))
+                self.assertEqual([], change_base(empty_value, 58, 256, output_as_list=True))
+
+    def test_change_base_b58_empty_min_length_and_leading_zeroes(self):
+        for empty_value in ('', b'', []):
+            with self.subTest(empty_value=empty_value):
+                self.assertEqual(b'\x00\x00', change_base(empty_value, 58, 256, 2))
+                self.assertEqual([0, 0], change_base(empty_value, 58, 256, 2, output_as_list=True))
+        self.assertEqual(b'\x00\x00', change_base('11', 58, 256))
+
+    def test_change_base_b58_invalid_character(self):
+        with self.assertRaisesRegex(EncodingError, 'Unknown character'):
+            change_base('0', 58, 256)
+
     def test_change_base_b58_hex(self):
         self.assertEqual('00D77BF7628C19E699010D29787A29AFCF8E92AD5A053D55D7',
                          change_base('1LeNnaRtV52nNtZXvtw6PaGKpk46hU1Xmx', 58, 16).upper())
