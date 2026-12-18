@@ -802,7 +802,7 @@ class Script(object):
                         return False
             else:
                 self.stack.append(command)
-            if len(self.stack) > 1000:
+            if len(self.stack) + len(self.stack.altstack) > 1000:
                 return False
 
         if len(self.stack) == 0:
@@ -817,6 +817,10 @@ class Stack(list):
 
     For documentation of the op-methods you could check https://en.bitcoin.it/wiki/Script
     """
+
+    def __init__(self, iterable=()):
+        super().__init__(iterable)
+        self.altstack = []
 
     @classmethod
     def from_ints(cls, list_ints):
@@ -929,6 +933,18 @@ class Stack(list):
         return self.op_if(commands)
 
     def op_nop(self):
+        return True
+
+    def op_toaltstack(self):
+        if not self:
+            return False
+        self.altstack.append(self.pop())
+        return True
+
+    def op_fromaltstack(self):
+        if not self.altstack:
+            return False
+        self.append(self.altstack.pop())
         return True
 
     def op_verify(self):

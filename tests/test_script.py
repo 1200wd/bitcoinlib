@@ -19,6 +19,26 @@ class TestStack(unittest.TestCase):
         self.assertTrue(st.op_nop())
         self.assertEqual(st, [])
 
+    def test_stack_op_altstack(self):
+        st = Stack([b'first', b''])
+        self.assertTrue(st.op_toaltstack())
+        self.assertTrue(st.op_toaltstack())
+        self.assertEqual(st, [])
+        self.assertEqual(st.altstack, [b'', b'first'])
+        self.assertTrue(st.op_fromaltstack())
+        self.assertTrue(st.op_fromaltstack())
+        self.assertEqual(st, [b'first', b''])
+        self.assertEqual(st.altstack, [])
+
+        self.assertFalse(st.op_fromaltstack())
+        self.assertEqual(st, [b'first', b''])
+        self.assertEqual(st.altstack, [])
+        self.assertFalse(Stack().op_toaltstack())
+
+        other = Stack()
+        self.assertTrue(st.op_toaltstack())
+        self.assertEqual(other.altstack, [])
+
     def test_stack_op_verify(self):
         self.assertTrue(Stack([b'1']).op_verify())
         self.assertTrue(Stack([b'F']).op_verify())
@@ -808,6 +828,36 @@ class TestStack(unittest.TestCase):
                 self.assertFalse(Script([op.op_0, op.op_if, op.op_1, op.op_if, opcode,
                                          op.op_endif, op.op_endif, op.op_1]).evaluate())
                 self.assertTrue(Script([bytes([opcode])]).evaluate())
+
+    def test_script_altstack(self):
+        script = Script.parse_hex('51516b')
+        self.assertTrue(script.evaluate())
+        first_stack = script.stack
+        self.assertEqual(script.stack, [])
+        self.assertEqual(script.stack.altstack, [b'\x01'])
+        self.assertTrue(script.evaluate())
+        self.assertIsNot(script.stack, first_stack)
+        self.assertEqual(script.stack, [])
+        self.assertEqual(script.stack.altstack, [b'\x01'])
+
+        empty_item = Script([b'', op.op_toaltstack, op.op_fromaltstack, op.op_0, op.op_equal])
+        self.assertTrue(empty_item.evaluate())
+
+        self.assertFalse(Script([op.op_fromaltstack]).evaluate())
+        self.assertFalse(Script([op.op_0, op.op_drop, op.op_toaltstack]).evaluate())
+        self.assertTrue(Script([op.op_0, op.op_if, op.op_fromaltstack, op.op_endif,
+                                op.op_1]).evaluate())
+        self.assertTrue(Script([op.op_0, op.op_if, op.op_toaltstack, op.op_fromaltstack,
+                                op.op_endif, op.op_1]).evaluate())
+
+    def test_script_combined_stack_limit(self):
+        exactly_1000 = Script([op.op_1] * 1000 + [op.op_toaltstack] * 1000)
+        self.assertFalse(exactly_1000.evaluate())
+        self.assertEqual(len(exactly_1000.stack) + len(exactly_1000.stack.altstack), 1000)
+        self.assertEqual(len(exactly_1000.stack.altstack), 1000)
+
+        over_1000 = Script([op.op_1] * 1000 + [op.op_toaltstack] * 500 + [op.op_dup])
+        self.assertFalse(over_1000.evaluate())
 
     def test_script_truth_and_stack_limit(self):
         self.assertFalse(Script([b'\x00']).evaluate())
