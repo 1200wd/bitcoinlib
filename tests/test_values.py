@@ -112,6 +112,15 @@ class TestValue(unittest.TestCase):
         self.assertRaisesRegex(ValueError, "Denominator not found in NETWORK_DENOMINATORS definition",
                                 Value('123 Doge').str, 'DD')
 
+    def test_value_overlapping_denominators(self):
+        self.assertEqual(Value('1 da'), Value(10))
+        self.assertEqual(Value('1 daBTC').str_unit(), '10.00000000 BTC')
+        self.assertEqual(Value('1 dBTC').str_unit(), '0.10000000 BTC')
+        self.assertEqual(Value('10 BTC').str('daBTC'), '1.00000000 daBTC')
+        self.assertEqual(Value('1 satLTC').str('msatLTC'), '1000 msatLTC')
+        self.assertEqual(Value('1 satLTC').str('µsatltc'), '1000000 µsatLTC')
+        self.assertRaises(ValueError, Value('1 BTC').str, 'msatXYZ')
+
     def test_value_class_str_auto(self):
         self.assertEqual(Value('1000000 sat').str('auto'), '0.01000000 BTC')
         self.assertEqual(Value('5000 µsat').str('auto'), '5 msat')
