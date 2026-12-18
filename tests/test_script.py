@@ -550,6 +550,18 @@ class TestStack(unittest.TestCase):
         self.assertTrue(s.evaluate())
         self.assertEqual(decode_num(s.stack[0]), 7)
 
+    def test_stack_if_edge_cases(self):
+        multiple_else = Script([op.op_0, op.op_if, op.op_0, op.op_else, op.op_1, op.op_else,
+                                op.op_0, op.op_endif])
+        self.assertTrue(multiple_else.evaluate())
+
+        disabled_in_unselected_branch = Script([op.op_0, op.op_if, op.op_verif, op.op_endif, op.op_1])
+        self.assertFalse(disabled_in_unselected_branch.evaluate())
+        self.assertFalse(Script([op.op_verif]).evaluate())
+        self.assertFalse(Script([op.op_cat]).evaluate())
+        self.assertFalse(Script([op.op_if, op.op_endif]).evaluate())
+        self.assertTrue(Script([b'\x80', op.op_if, op.op_0, op.op_else, op.op_1, op.op_endif]).evaluate())
+
 
 class TestScriptTypes(unittest.TestCase):
 

@@ -41,6 +41,13 @@ class ScriptError(Exception):
         return self.msg
 
 
+_DISABLED_OPCODES = frozenset((
+    op.op_verif, op.op_vernotif, op.op_cat, op.op_substr, op.op_left, op.op_right, op.op_invert,
+    op.op_and, op.op_or, op.op_xor, op.op_2mul, op.op_2div, op.op_mul, op.op_div, op.op_mod,
+    op.op_lshift, op.op_rshift,
+))
+
+
 def _cast_to_bool(value):
     return any(value[:-1]) or (len(value) > 0 and value[-1] not in (0, 0x80))
 
@@ -738,6 +745,8 @@ class Script(object):
                         cmd += f" ({decode_num(command)})"
                 print(f"Command: {cmd}\n")
             if isinstance(command, int):
+                if command in _DISABLED_OPCODES:
+                    return False
                 if command == op.op_0:  # OP_0
                     self.stack.append(encode_num(0))
                 elif command == op.op_1negate:  # OP_1NEGATE
@@ -747,7 +756,12 @@ class Script(object):
                 elif command == op.op_if or command == op.op_notif:
                     method = opcodenames[command].lower()
                     method = getattr(self.stack, method)
-                    if not method(commands):
+                    try:
+                        res = method(commands)
+                    except Exception as e:
+                        _logger.warning("Stack evaluate error: %s" % e)
+                        return False
+                    if not res:
                         return False
                 else:
                     method_name = opcodenames[command].lower()
@@ -846,43 +860,46 @@ class Stack(list):
     # def op_ver()  # unused
 
     def op_if(self, commands):
-        true_items = []
-        false_items = []
-        current_array = true_items
+        if not self:
+            return False
+        condition = _cast_to_bool(self.pop())
+        branches = [(True, [])]
         found = False
         num_endifs_needed = 1
         while len(commands) > 0:
             item = commands.pop(0)
-            if item in (99, 100):
-                # nested if, we have to go another endif
+            if isinstance(item, int) and item in _DISABLED_OPCODES:
+                return False
+            if item in (op.op_if, op.op_notif):
                 num_endifs_needed += 1
-                current_array.append(item)
-            elif num_endifs_needed == 1 and item == 103:
-                current_array = false_items
-            elif item == 104:
+                branches[-1][1].append(item)
+            elif item == op.op_else:
+                if num_endifs_needed == 1:
+                    branches.append((not branches[-1][0], []))
+                else:
+                    branches[-1][1].append(item)
+            elif item == op.op_endif:
                 if num_endifs_needed == 1:
                     found = True
                     break
                 else:
                     num_endifs_needed -= 1
-                    current_array.append(item)
+                    branches[-1][1].append(item)
             else:
-                current_array.append(item)
+                branches[-1][1].append(item)
         if not found:
             return False
-        element = self.pop()
-        if decode_num(element) == 0:
-            commands[:0] = false_items
-        else:
-            commands[:0] = true_items
+        selected_commands = []
+        for branch_condition, branch_commands in branches:
+            if branch_condition == condition:
+                selected_commands.extend(branch_commands)
+        commands[:0] = selected_commands
         return True
 
     def op_notif(self, commands):
-        element = self.pop()
-        if decode_num(element) == 0:
-            self.append(b'\1')
-        else:
-            self.append(b'\0')
+        if not self:
+            return False
+        self.append(b'' if _cast_to_bool(self.pop()) else b'\1')
         return self.op_if(commands)
 
     def op_nop(self):
