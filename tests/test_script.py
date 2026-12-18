@@ -190,6 +190,11 @@ class TestStack(unittest.TestCase):
     # # 'op_reserved1': used by op_if
     # # 'op_reserved2': used by op_if
 
+    def test_stack_op_ver(self):
+        st = Stack([b'\x01'])
+        self.assertFalse(st.op_ver())
+        self.assertEqual(st, [b'\x01'])
+
     def test_stack_op_1add(self):
         st = Stack.from_ints([5])
         self.assertTrue(st.op_1add())
@@ -714,6 +719,11 @@ class TestStack(unittest.TestCase):
         self.assertFalse(Script([op.op_1, op.op_if, op.op_1]).evaluate())
         self.assertFalse(Script([op.op_1, op.op_if, op.op_1, op.op_if, op.op_endif]).evaluate())
         self.assertTrue(Script([b'\x80', op.op_if, op.op_0, op.op_else, op.op_1, op.op_endif]).evaluate())
+
+    def test_op_ver_reserved_opcode(self):
+        self.assertFalse(Script.parse_hex('5162').evaluate())
+        self.assertFalse(Script([op.op_1, op.op_if, op.op_ver, op.op_else, op.op_1, op.op_endif]).evaluate())
+        self.assertTrue(Script.parse_hex('006362675168').evaluate())
 
     def test_disabled_arithmetic_opcodes(self):
         for opcode in (op.op_2mul, op.op_2div, op.op_mul, op.op_div):

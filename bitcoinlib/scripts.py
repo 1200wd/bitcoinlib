@@ -862,7 +862,9 @@ class Stack(list):
                 return False
         return True
 
-    # def op_ver()  # unused
+    def op_ver(self):
+        """Fail for the reserved OP_VER opcode in legacy and witness v0 scripts."""
+        return False
 
     def op_if(self, commands):
         if not self:
