@@ -128,6 +128,9 @@ class TestStack(unittest.TestCase):
         st = Stack.from_ints([1, 2, 3, 3])
         self.assertRaisesRegex(IndexError, 'list index out of range', st.op_pick)
         self.assertFalse(Stack.from_ints([1, 2, 3, -1]).op_pick())
+        st = Stack([b'\x01', b'\x00\x00\x00\x00\x00'])
+        self.assertFalse(st.op_pick())
+        self.assertEqual(st, [b'\x01', b'\x00\x00\x00\x00\x00'])
 
     def test_stack_op_roll(self):
         st = Stack.from_ints([1, 2, 3, 2])
@@ -139,6 +142,9 @@ class TestStack(unittest.TestCase):
         st = Stack.from_ints([1, 2, 3, 3])
         self.assertRaisesRegex(IndexError, 'pop index out of range', st.op_roll)
         self.assertFalse(Stack.from_ints([1, 2, 3, -1]).op_roll())
+        st = Stack([b'\x01', b'\x00\x00\x00\x00\x00'])
+        self.assertFalse(st.op_roll())
+        self.assertEqual(st, [b'\x01', b'\x00\x00\x00\x00\x00'])
 
     def test_stack_op_rot(self):
         st = Stack.from_ints([1, 2, 3])

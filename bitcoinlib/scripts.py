@@ -975,6 +975,8 @@ class Stack(list):
         return True
 
     def op_pick(self):
+        if not self.is_arithmetic():
+            return False
         n = self.pop_as_number()
         if n < 0:
             return False
@@ -982,6 +984,8 @@ class Stack(list):
         return True
 
     def op_roll(self):
+        if not self.is_arithmetic():
+            return False
         n = self.pop_as_number()
         if n < 0:
             return False
