@@ -23,6 +23,9 @@ class TestStack(unittest.TestCase):
         self.assertTrue(Stack([b'1']).op_verify())
         self.assertTrue(Stack([b'F']).op_verify())
         self.assertFalse(Stack([b'']).op_verify())
+        self.assertFalse(Stack([b'\x00']).op_verify())
+        self.assertFalse(Stack([b'\x80']).op_verify())
+        self.assertFalse(Stack([b'\x00\x80']).op_verify())
         self.assertRaisesRegex(IndexError, "pop from empty list", Stack([]).op_verify)
 
     def test_stack_op_return(self):
@@ -76,6 +79,11 @@ class TestStack(unittest.TestCase):
         st = Stack([b'1'])
         self.assertTrue(st.op_ifdup())
         self.assertEqual(st, [b'1', b'1'])
+        for zero in (b'\x00', b'\x80', b'\x00\x80'):
+            with self.subTest(zero=zero.hex()):
+                st = Stack([zero])
+                self.assertTrue(st.op_ifdup())
+                self.assertEqual(st, [zero])
         st = Stack([])
         self.assertRaisesRegex(ValueError, 'Stack op_ifdup method requires minimum of 1 stack item', st.op_ifdup)
 

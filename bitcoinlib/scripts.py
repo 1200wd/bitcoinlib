@@ -41,6 +41,10 @@ class ScriptError(Exception):
         return self.msg
 
 
+def _cast_to_bool(value):
+    return any(value[:-1]) or (len(value) > 0 and value[-1] not in (0, 0x80))
+
+
 def _get_script_types(blueprint, is_locking=None):
     # Convert blueprint to more generic format
     bp = []
@@ -777,10 +781,7 @@ class Script(object):
 
         if len(self.stack) == 0:
             return False
-        if self.stack.pop() == b'':
-            return False
-
-        return True
+        return _cast_to_bool(self.stack.pop())
 
 
 class Stack(list):
@@ -888,9 +889,7 @@ class Stack(list):
         return True
 
     def op_verify(self):
-        if self.pop() == b'':
-            return False
-        return True
+        return _cast_to_bool(self.pop())
 
     @staticmethod
     def op_return():
@@ -932,9 +931,7 @@ class Stack(list):
     def op_ifdup(self):
         if not len(self):
             raise ValueError("Stack op_ifdup method requires minimum of 1 stack item")
-        if self[-1] != b'':
-            self.append(self[-1])
-        return True
+        return _cast_to_bool(self[-1])
 
     def op_depth(self):
         self.append(encode_num(len(self)))
