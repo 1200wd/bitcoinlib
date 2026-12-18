@@ -873,6 +873,18 @@ class Stack(list):
         """Fail for the reserved OP_VER opcode in legacy and witness v0 scripts."""
         return False
 
+    def op_reserved(self):
+        return False
+
+    def op_reserved1(self):
+        return False
+
+    def op_reserved2(self):
+        return False
+
+    def op_invalidopcode(self):
+        return False
+
     def op_if(self, commands):
         if not self:
             return False

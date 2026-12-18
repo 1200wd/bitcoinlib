@@ -187,13 +187,18 @@ class TestStack(unittest.TestCase):
         st = Stack.from_ints([1, 2])
         self.assertFalse(st.op_equalverify())
 
-    # # 'op_reserved1': used by op_if
-    # # 'op_reserved2': used by op_if
-
     def test_stack_op_ver(self):
         st = Stack([b'\x01'])
         self.assertFalse(st.op_ver())
         self.assertEqual(st, [b'\x01'])
+
+    def test_stack_op_reserved_opcodes(self):
+        for method_name in ('op_reserved', 'op_reserved1', 'op_reserved2', 'op_invalidopcode'):
+            with self.subTest(method=method_name):
+                stack = Stack([b'\x01'])
+                original = stack.copy()
+                self.assertFalse(getattr(stack, method_name)())
+                self.assertEqual(stack, original)
 
     def test_stack_op_1add(self):
         st = Stack.from_ints([5])
@@ -782,6 +787,18 @@ class TestStack(unittest.TestCase):
         self.assertFalse(Script.parse_hex('5162').evaluate())
         self.assertFalse(Script([op.op_1, op.op_if, op.op_ver, op.op_else, op.op_1, op.op_endif]).evaluate())
         self.assertTrue(Script.parse_hex('006362675168').evaluate())
+
+    def test_reserved_opcodes_fail_only_when_executed(self):
+        reserved_opcodes = (op.op_reserved, op.op_reserved1, op.op_reserved2, op.op_invalidopcode)
+        for opcode in reserved_opcodes:
+            with self.subTest(opcode=opcode):
+                self.assertFalse(Script.parse_hex('%02x' % opcode).evaluate())
+                self.assertFalse(Script([op.op_1, op.op_if, opcode, op.op_endif]).evaluate())
+                self.assertTrue(Script([op.op_0, op.op_if, opcode, op.op_else,
+                                        op.op_1, op.op_endif]).evaluate())
+                self.assertTrue(Script([op.op_0, op.op_if, op.op_1, op.op_if,
+                                        opcode, op.op_endif, op.op_endif, op.op_1]).evaluate())
+                self.assertTrue(Script.parse_hex('01%02x' % opcode).evaluate())
 
     def test_disabled_arithmetic_opcodes(self):
         for opcode in (op.op_2mul, op.op_2div, op.op_mul, op.op_div):
