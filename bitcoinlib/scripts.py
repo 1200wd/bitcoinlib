@@ -56,6 +56,35 @@ def _cast_to_bool(value):
     return any(value[:-1]) or (len(value) > 0 and value[-1] not in (0, 0x80))
 
 
+def _parse_script_commands(script):
+    commands = []
+    pc = 0
+    while pc < len(script):
+        start = pc
+        opcode = script[pc]
+        pc += 1
+        if opcode <= 75:
+            size = opcode
+            if len(script) - pc < size:
+                raise ScriptError("Malformed script, not enough data found")
+            command = script[pc:pc + size]
+            pc += size
+        elif opcode in (op.op_pushdata1, op.op_pushdata2, op.op_pushdata4):
+            size_len = {op.op_pushdata1: 1, op.op_pushdata2: 2, op.op_pushdata4: 4}[opcode]
+            if len(script) - pc < size_len:
+                raise ScriptError("Malformed script, incomplete push length")
+            size = int.from_bytes(script[pc:pc + size_len], 'little')
+            pc += size_len
+            if len(script) - pc < size:
+                raise ScriptError("Malformed script, not enough data found")
+            command = script[pc:pc + size]
+            pc += size
+        else:
+            command = opcode
+        commands.append((command, start, pc))
+    return commands
+
+
 def _get_script_types(blueprint, is_locking=None):
     # Convert blueprint to more generic format
     bp = []
@@ -573,8 +602,8 @@ class Script(object):
         return self.view(blueprint=True)
 
     def __add__(self, other):
+        self._raw = self.as_bytes() + other.as_bytes()
         self.commands += other.commands
-        self._raw += other.as_bytes()
         if other.message and not self.message:
             self.message = other.message
         self.is_locking = None
@@ -692,7 +721,7 @@ class Script(object):
 
         return s_items if as_list else ' '.join(str(i) for i in s_items)
 
-    def evaluate(self, message=None, env_data=None, trace=False):
+    def evaluate(self, message=None, env_data=None, trace=False, initial_stack=None):
         """
         Evaluate script, run all commands and check if it is valid
 
@@ -714,28 +743,51 @@ class Script(object):
         :param message: Signed message to verify, normally a transaction hash. Leave empty to use Script.message. If supplied Script.message will be ignored.
         :type message: bytes
         :param env_data: Extra verification data. CHECKSEQUENCEVERIFY uses 'sequence' (input nSequence) and 'version'
-        (transaction version); CHECKLOCKTIMEVERIFY uses 'sequence' and 'locktime'; multisig uses 'redeemscript'. CSV
-        compares relative-lock fields only and does not check transaction input maturity.
+        (transaction version); CHECKLOCKTIMEVERIFY uses 'sequence' and 'locktime'; multisig uses 'redeemscript'.
+        Signature checks may use 'transaction', 'input_index', and 'witness_type' ('legacy', 'segwit', or
+        'p2sh-segwit'). SegWit v0 also requires 'amount'; zero is valid. Evaluate one script at a time and pass the
+        prior main stack with initial_stack when needed. This method is not a complete consensus verifier. CSV compares
+        relative-lock fields only and does not check transaction input maturity.
         :type env_data: dict()
         :param trace: Write trace information to stdout
         :type trace: bool
-
-        multisignature scripts and 'blockcount' for time locked scripts. Leave emtpy to use Script.data. If supplied Script.data will be ignored
+        :param initial_stack: Initial main-stack values for evaluating a single script with an existing unlocking stack.
+        :type initial_stack: list of bytes
 
         :return bool: Valid or not valid
         """
         self.message = self.message if message is None else message
         self.env_data = self.env_data if env_data is None else env_data
-        self.stack = Stack()
+        self.stack = Stack(initial_stack if initial_stack is not None else [])
+        try:
+            script_bytes = self.as_bytes()
+            commands = _parse_script_commands(script_bytes)
+        except Exception as error:
+            _logger.warning("Could not parse script for evaluation: %s" % error)
+            return False
+        code_separator_in_script = any(isinstance(command, int) and command == op.op_codeseparator
+                                       for command, _, _ in commands)
+        transaction = self.env_data.get('transaction') if self.env_data else None
+        last_separator_end = 0
 
-        commands = []
-        for c in self.commands:
-            if isinstance(c, list):
-                commands += c
-            else:
-                commands.append(c)
+        def signature_message(signature, signatures):
+            if not hasattr(signature, 'hash_type'):
+                raise ScriptError("Could not read signature hash type")
+            input_index = self.env_data.get('input_index')
+            witness_type = self.env_data.get('witness_type')
+            if type(input_index) is not int or witness_type not in ('legacy', 'segwit', 'p2sh-segwit'):
+                raise ScriptError("Transaction, input_index, and witness_type are required for signature checks")
+            script_code = script_bytes[last_separator_end:]
+            if witness_type in ('segwit', 'p2sh-segwit'):
+                if 'amount' not in self.env_data:
+                    raise ScriptError("SegWit v0 signature checks require the spent-output amount")
+                return transaction.signature_hash(input_index, signature.hash_type, witness_type,
+                                                  script_code=script_code, value=self.env_data['amount'])
+            return transaction.signature_hash(input_index, signature.hash_type, witness_type,
+                                              script_code=script_code, signatures=signatures)
+
         while len(commands):
-            command = commands.pop(0)
+            command, _, command_end = commands.pop(0)
             if trace:
                 print("----------")
                 print("Stack:")
@@ -744,7 +796,7 @@ class Script(object):
                     item += f" ({decode_num(i)})" if len(i) <= 3 else ""
                     print(f"- {item}")
                 if isinstance(command, int):
-                    cmd = opcodenames[command]
+                    cmd = opcodenames.get(command, 'unknown-op-%s' % command)
                 else:
                     cmd = command.hex()
                     if len(command) < 4:
@@ -753,7 +805,9 @@ class Script(object):
             if isinstance(command, int):
                 if command in _DISABLED_OPCODES:
                     return False
-                if command == op.op_0:  # OP_0
+                if command == op.op_codeseparator:
+                    last_separator_end = command_end
+                elif command == op.op_0:  # OP_0
                     self.stack.append(encode_num(0))
                 elif command == op.op_1negate:  # OP_1NEGATE
                     self.stack.append(encode_num(-1))
@@ -778,14 +832,22 @@ class Script(object):
                     try:
                         method = getattr(self.stack, method_name)
                         if method_name == 'op_checksig' or method_name == 'op_checksigverify':
-                            res = method(self.message)
+                            if code_separator_in_script and transaction is None:
+                                return False
+                            res = method(signature_message if transaction is not None else self.message)
                         elif method_name == 'op_checkmultisig':
-                            if not method(self.message, self.env_data):
+                            if code_separator_in_script and transaction is None:
+                                return False
+                            if not method(signature_message if transaction is not None else self.message,
+                                          self.env_data):
                                 return False
                             res = self.stack.op_verify()
                             self.stack.append(self.env_data['redeemscript'])
                         elif method_name == 'op_checkmultisigverify':
-                            res = method(self.message, self.env_data)
+                            if code_separator_in_script and transaction is None:
+                                return False
+                            res = method(signature_message if transaction is not None else self.message,
+                                         self.env_data)
                             self.stack.append(self.env_data['redeemscript'])
                         elif method_name == 'op_checklocktimeverify':
                             res = self.stack.op_checklocktimeverify(
@@ -898,17 +960,18 @@ class Stack(list):
         num_endifs_needed = 1
         while len(commands) > 0:
             item = commands.pop(0)
-            if isinstance(item, int) and item in _DISABLED_OPCODES:
+            command = item[0] if isinstance(item, tuple) and len(item) == 3 else item
+            if isinstance(command, int) and command in _DISABLED_OPCODES:
                 return False
-            if item in (op.op_if, op.op_notif):
+            if command in (op.op_if, op.op_notif):
                 num_endifs_needed += 1
                 branches[-1][1].append(item)
-            elif item == op.op_else:
+            elif command == op.op_else:
                 if num_endifs_needed == 1:
                     branches.append((not branches[-1][0], []))
                 else:
                     branches[-1][1].append(item)
-            elif item == op.op_endif:
+            elif command == op.op_endif:
                 if num_endifs_needed == 1:
                     found = True
                     break
@@ -1307,9 +1370,10 @@ class Stack(list):
 
     def op_checksig(self, message, _=None):
         public_key = self.pop()
-        signature = self.pop()
-        signature = Signature.parse_bytes(signature, public_key=public_key)
-        if signature.verify(message, public_key):
+        signature_bytes = self.pop()
+        signature = Signature.parse_bytes(signature_bytes, public_key=public_key)
+        signature_message = message(signature, [signature_bytes]) if callable(message) else message
+        if signature.verify(signature_message, public_key):
             self.append(b'\1')
         else:
             self.append(b'')
@@ -1345,8 +1409,10 @@ class Stack(list):
             if signature_index == m:
                 break
             try:
-                signature = Signature.parse_bytes(signatures[signature_index])
-                if signature.verify(message, pubkey):
+                signature_bytes = signatures[signature_index]
+                signature = Signature.parse_bytes(signature_bytes)
+                signature_message = message(signature, signatures) if callable(message) else message
+                if signature.verify(signature_message, pubkey):
                     signature_index += 1
             except Exception:
                 break

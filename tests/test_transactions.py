@@ -2261,6 +2261,8 @@ class TestTransactionsSegwit(unittest.TestCase, CustomAssertions):
                     i.script_type = script_type
                 t.inputs[sign_id].locking_script = t.inputs[sign_id].redeemscript = bytes.fromhex(script)
                 self.assertEqual(t.signature_hash(sign_id, hash_type & 0xffffffff, 'legacy')[::-1].hex(), sighash)
+                self.assertEqual(t.signature_hash(sign_id, hash_type & 0xffffffff, 'legacy',
+                                                  script_code=bytes.fromhex(script))[::-1].hex(), sighash)
 
     def test_transaction_serialize_script_code(self):
         # Like Bitcoin Core's SerializeScriptCode: OP_CODESEPARATOR opcodes are removed, a 0xab byte inside pushed
@@ -2272,6 +2274,10 @@ class TestTransactionsSegwit(unittest.TestCase, CustomAssertions):
                                  ('4d0001ab', '044d0001'), ('4d0100abab', '044d0100ab'),
                                  ('4e01000000abab', '064e01000000ab'), ('4fab', '014f')]:
             self.assertEqual(_serialize_script_code(bytes.fromhex(script)).hex(), expected)
+
+        signature = b'\x30\xab\x02'
+        script = b'\x51\x03' + signature + b'\xab\x52\x03' + signature + b'\xab'
+        self.assertEqual(_serialize_script_code(script, [signature]).hex(), '025152')
 
     def test_transaction_sign_hash_types(self):
         keys = [HDKey(bytes([i + 1]) * 32, network='testnet') for i in range(3)]

@@ -6,6 +6,8 @@
 #
 
 from bitcoinlib.scripts import *
+from bitcoinlib.keys import sign as sign_digest
+from bitcoinlib.transactions import Transaction, SIGHASH_ALL, SIGHASH_NONE, SIGHASH_ANYONECANPAY
 import unittest
 from tests.test_custom import CustomAssertions
 from unittest.mock import patch
@@ -768,6 +770,84 @@ class TestStack(unittest.TestCase):
         skipped_csv = Script([op.op_0, op.op_if, op.op_1, op.op_checksequenceverify,
                               op.op_endif, op.op_1])
         self.assertTrue(skipped_csv.evaluate())
+
+    def test_checksig_code_separator_legacy(self):
+        key = Key(1)
+        hash_type = SIGHASH_NONE | SIGHASH_ANYONECANPAY
+        # The first separator is skipped. The executed separator is followed by a non-minimal key push and a
+        # pushed 0xab byte, which must be preserved as data in the legacy scriptCode.
+        script_prefix = bytes([op.op_0, op.op_if, op.op_codeseparator, op.op_endif, op.op_codeseparator])
+        script_code = b'\x4c\x01\xab\x75\x4c\x21' + key.public_byte + bytes([op.op_checksig])
+        script = script_prefix + script_code
+        transaction = Transaction(witness_type='legacy')
+        transaction.add_input(b'\x11' * 32, 0, locking_script=script, witness_type='legacy')
+        transaction.add_output(1000, key.address())
+        digest = transaction.signature_hash(0, hash_type, 'legacy', script_code=script_code)
+        signature = sign_digest(digest, key, hash_type=hash_type).as_der_encoded()
+        context = {'transaction': transaction, 'input_index': 0, 'witness_type': 'legacy'}
+
+        self.assertTrue(Script.parse_bytes(script).evaluate(env_data=context, initial_stack=[signature]))
+        self.assertFalse(Script.parse_bytes(script).evaluate(message=digest, initial_stack=[signature]))
+        self.assertFalse(Script.parse_bytes(script).evaluate(initial_stack=[signature]))
+
+        verify_script_code = script_code[:-1] + bytes([op.op_checksigverify, op.op_1])
+        verify_script = script_prefix + verify_script_code
+        verify_digest = transaction.signature_hash(0, hash_type, 'legacy', script_code=verify_script_code)
+        verify_signature = sign_digest(verify_digest, key, hash_type=hash_type).as_der_encoded()
+        self.assertTrue(Script.parse_bytes(verify_script).evaluate(env_data=context,
+                                                                   initial_stack=[verify_signature]))
+
+        altered_script = script_prefix + script_code.replace(b'\x75', bytes([op.op_nop1]), 1)
+        self.assertFalse(Script.parse_bytes(altered_script).evaluate(env_data=context, initial_stack=[signature]))
+
+    def test_checksig_legacy_signature_deletion(self):
+        key = Key(1)
+        hash_type = SIGHASH_ALL
+        key_push = b'\x4c\x21' + key.public_byte
+        script_code_without_signature = bytes([op.op_drop]) + key_push + bytes([op.op_checksig])
+        transaction = Transaction(witness_type='legacy')
+        transaction.add_input(b'\x12' * 32, 0, witness_type='legacy')
+        transaction.add_output(1000, key.address())
+        digest = transaction.signature_hash(0, hash_type, 'legacy', script_code=script_code_without_signature)
+        signature = sign_digest(digest, key, hash_type=hash_type).as_der_encoded()
+        script = bytes([op.op_codeseparator, len(signature)]) + signature + script_code_without_signature
+        transaction.inputs[0].locking_script = script
+
+        self.assertTrue(Script.parse_bytes(script).evaluate(
+            env_data={'transaction': transaction, 'input_index': 0, 'witness_type': 'legacy'},
+            initial_stack=[signature]))
+
+    def test_checkmultisig_code_separator(self):
+        key = Key(1)
+        script = bytes([op.op_codeseparator, op.op_1]) + b'\x4c\x21' + key.public_byte + \
+            bytes([op.op_1, op.op_checkmultisig])
+        script_code = script[1:]
+        transaction = Transaction(witness_type='legacy')
+        transaction.add_input(b'\x13' * 32, 0, locking_script=script, witness_type='legacy')
+        transaction.add_output(1000, key.address())
+        digest = transaction.signature_hash(0, SIGHASH_ALL, 'legacy', script_code=script_code)
+        signature = sign_digest(digest, key, hash_type=SIGHASH_ALL).as_der_encoded()
+        context = {'transaction': transaction, 'input_index': 0, 'witness_type': 'legacy', 'redeemscript': script}
+
+        self.assertTrue(Script.parse_bytes(script).evaluate(env_data=context, initial_stack=[b'', signature]))
+
+    def test_checksig_code_separator_segwit_v0(self):
+        key = Key(1)
+        script = bytes([op.op_codeseparator, op.op_0, op.op_if, op.op_codeseparator,
+                        op.op_endif]) + b'\x4c\x21' + key.public_byte + bytes([op.op_checksig])
+        script_code = script[1:]
+        transaction = Transaction(witness_type='segwit')
+        transaction.add_input(b'\x14' * 32, 0, locking_script=script, witness_type='segwit', value=0)
+        transaction.add_output(1000, key.address())
+        digest = transaction.signature_hash(0, SIGHASH_ALL, 'segwit', script_code=script_code, value=0)
+        signature = sign_digest(digest, key, hash_type=SIGHASH_ALL).as_der_encoded()
+        context = {'transaction': transaction, 'input_index': 0, 'witness_type': 'segwit', 'amount': 0}
+
+        self.assertTrue(Script.parse_bytes(script).evaluate(env_data=context, initial_stack=[signature]))
+        self.assertFalse(Script.parse_bytes(script).evaluate(message=digest, initial_stack=[signature]))
+
+    def test_malformed_script_code_separator_evaluation_fails(self):
+        self.assertFalse(Script.parse_bytes(b'\x4c\x02\x01', strict=False).evaluate())
 
     def test_op_if(self):
         s = Script([op.op_5, op.op_1, op.op_if, op.op_2, op.op_else, op.op_5, op.op_endif, op.op_add, op.op_1])

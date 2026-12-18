@@ -135,39 +135,62 @@ def transaction_update_spents(txs, address):
     return txs
 
 
-def _serialize_script_code(script):
+def _serialize_script_code(script, signatures=None):
     """
     Serialize the script code of the input being signed for the legacy signature hash, as Bitcoin Core's
-    SignatureHash() does: a length prefix and the script with every OP_CODESEPARATOR removed.
+    SignatureHash() does: a length prefix, signature-push deletion, and removal of every OP_CODESEPARATOR opcode.
 
     Opcodes are parsed, so 0xab bytes inside pushed data are kept. Like Core's GetOp(), parsing stops at a truncated
-    push and the bytes after that point are not serialized. The length prefix does not count the removed separators.
+    push and the bytes after that point are not serialized. The length prefix counts the original script minus removed
+    separators and signatures.
 
     :param script: Script code
     :type script: bytes
 
     :return bytes:
     """
-    pc = begin = separators = 0
-    parts = []
+    signatures = [] if signatures is None else signatures
+    signature_pushes = []
+    for signature in signatures:
+        if hasattr(signature, 'as_der_encoded'):
+            signature = signature.as_der_encoded()
+        signature = bytes(signature)
+        if len(signature) <= 75:
+            signature_pushes.append(bytes([len(signature)]) + signature)
+        elif len(signature) <= 0xff:
+            signature_pushes.append(b'\x4c' + bytes([len(signature)]) + signature)
+        elif len(signature) <= 0xffff:
+            signature_pushes.append(b'\x4d' + len(signature).to_bytes(2, 'little') + signature)
+        else:
+            signature_pushes.append(b'\x4e' + len(signature).to_bytes(4, 'little') + signature)
+
+    pc = separators = deleted = 0
+    serialized = bytearray()
     while pc < len(script):
+        begin = pc
+        signature_push = next((push for push in signature_pushes if script.startswith(push, pc)), None)
+        if signature_push:
+            pc += len(signature_push)
+            deleted += len(signature_push)
+            continue
         opcode = script[pc]
         pc += 1
         if opcode <= 0x4e:  # data push: OP_0 to OP_PUSHDATA4
             size_len = {0x4c: 1, 0x4d: 2, 0x4e: 4}.get(opcode, 0)
             if len(script) - pc < size_len:
+                serialized.extend(script[begin:pc])
                 break
             size = int.from_bytes(script[pc:pc + size_len], 'little') if size_len else opcode
             pc += size_len
             if len(script) - pc < size:
+                serialized.extend(script[begin:pc])
                 break
             pc += size
         elif opcode == 0xab:  # OP_CODESEPARATOR
-            parts.append(script[begin:pc - 1])
-            begin = pc
             separators += 1
-    parts.append(script[begin:pc])
-    return int_to_varbyteint(len(script) - separators) + b''.join(parts)
+            continue
+        serialized.extend(script[begin:pc])
+    return int_to_varbyteint(len(script) - separators - deleted) + bytes(serialized)
 
 
 class Input(object):
@@ -1596,7 +1619,8 @@ class Transaction(object):
                 i.sequence = SEQUENCE_ENABLE_LOCKTIME
         self.sign_and_update()
 
-    def signature_hash(self, sign_id=None, hash_type=SIGHASH_ALL, witness_type=None, as_hex=False):
+    def signature_hash(self, sign_id=None, hash_type=SIGHASH_ALL, witness_type=None, as_hex=False, script_code=None,
+                       value=None, signatures=None):
         """
         Double SHA256 Hash of Transaction signature
 
@@ -1608,6 +1632,13 @@ class Transaction(object):
         :type witness_type: str
         :param as_hex: Return value as a hexadecimal string. Default is False
         :type as_hex: bool
+        :param script_code: Explicit script code for a CHECKSIG-family operation. Legacy signatures also remove
+        OP_CODESEPARATOR opcodes and the supplied signature pushes.
+        :type script_code: bytes
+        :param value: Explicit spent-output amount for SegWit v0 signature hashing; zero is valid.
+        :type value: int
+        :param signatures: Signatures to remove from legacy script code.
+        :type signatures: list
 
         :return bytes: Transaction signature hash
         """
@@ -1618,9 +1649,11 @@ class Transaction(object):
             # Legacy SIGHASH_SINGLE without an output at the same index signs the number 1 (consensus rule)
             one = b'\x01' + b'\0' * 31
             return one.hex() if as_hex else one
-        return double_sha256(self.signature(sign_id, hash_type, witness_type), as_hex=as_hex)
+        return double_sha256(self.signature(sign_id, hash_type, witness_type, script_code=script_code, value=value,
+                                            signatures=signatures), as_hex=as_hex)
 
-    def signature(self, sign_id=None, hash_type=SIGHASH_ALL, witness_type=None):
+    def signature(self, sign_id=None, hash_type=SIGHASH_ALL, witness_type=None, script_code=None, value=None,
+                  signatures=None):
         """
         Serializes transaction and calculates signature for Legacy or Segwit transactions
 
@@ -1637,13 +1670,13 @@ class Transaction(object):
         if witness_type is None:
             witness_type = self.witness_type
         if witness_type == 'legacy' or sign_id is None:
-            return self.raw(sign_id, hash_type, 'legacy')
+            return self.raw(sign_id, hash_type, 'legacy', script_code=script_code, signatures=signatures)
         elif witness_type in ['segwit', 'p2sh-segwit']:
-            return self.signature_segwit(sign_id, hash_type)
+            return self.signature_segwit(sign_id, hash_type, script_code=script_code, value=value)
         else:
             raise TransactionError("Witness_type %s not supported" % self.witness_type)
 
-    def signature_segwit(self, sign_id, hash_type=SIGHASH_ALL):
+    def signature_segwit(self, sign_id, hash_type=SIGHASH_ALL, script_code=None, value=None):
         """
         Serialize transaction signature for segregated witness transaction
 
@@ -1682,26 +1715,29 @@ class Transaction(object):
             hash_outputs = double_sha256(outputs_serialized)
 
         is_coinbase = self.inputs[sign_id].script_type == 'coinbase'
-        if not self.inputs[sign_id].value and not is_coinbase:
+        input_value = self.inputs[sign_id].value if value is None else value
+        if input_value is None or (not input_value and not is_coinbase and value is None):
             raise TransactionError("Need value of input %d to create transaction signature, value can not be 0" %
                                    sign_id)
 
-        if not self.inputs[sign_id].redeemscript:
+        if script_code is None and not self.inputs[sign_id].redeemscript:
             self.inputs[sign_id].redeemscript = self.inputs[sign_id].locking_script
 
-        if (not self.inputs[sign_id].redeemscript or self.inputs[sign_id].redeemscript == b'\0') and \
+        if script_code is None and (not self.inputs[sign_id].redeemscript or self.inputs[sign_id].redeemscript == b'\0') and \
                 self.inputs[sign_id].redeemscript != 'unknown' and not is_coinbase:
             raise TransactionError("Redeem script missing")
+
+        script_code = self.inputs[sign_id].redeemscript if script_code is None else bytes(script_code)
 
         ser_tx = \
             self.version[::-1] + hash_prevouts + hash_sequence + self.inputs[sign_id].prev_txid[::-1] + \
             self.inputs[sign_id].output_n[::-1] + \
-            varstr(self.inputs[sign_id].redeemscript) + int(self.inputs[sign_id].value).to_bytes(8, 'little') + \
+            varstr(script_code) + int(input_value).to_bytes(8, 'little') + \
             self.inputs[sign_id].sequence.to_bytes(4, 'little') + \
             hash_outputs + self.locktime.to_bytes(4, 'little') + hash_type.to_bytes(4, 'little')
         return ser_tx
 
-    def raw(self, sign_id=None, hash_type=SIGHASH_ALL, witness_type=None):
+    def raw(self, sign_id=None, hash_type=SIGHASH_ALL, witness_type=None, script_code=None, signatures=None):
         """
         Serialize raw transaction
 
@@ -1742,10 +1778,13 @@ class Transaction(object):
                     r += b'\1'
                 r += varstr(i.unlocking_script)
             elif sign_id == i.index_n:
-                if i.script_type == 'p2sh_multisig':
-                    r += _serialize_script_code(i.redeemscript)
+                if script_code is not None:
+                    script_code_bytes = bytes(script_code)
+                elif i.script_type == 'p2sh_multisig':
+                    script_code_bytes = i.redeemscript
                 else:
-                    r += _serialize_script_code(i.locking_script)
+                    script_code_bytes = i.locking_script
+                r += _serialize_script_code(script_code_bytes, signatures if script_code is not None else None)
             else:
                 r += b'\0'
             if sign_id is not None and sign_id != i.index_n and hash_type_base in [SIGHASH_NONE, SIGHASH_SINGLE]:
