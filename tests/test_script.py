@@ -531,7 +531,7 @@ class TestStack(unittest.TestCase):
         key3 = b"\x04\x13\x07\x04Za\xc6\x9c\x84\x03\xb1\x07n\x0f4\xa8=\r\xcc\x1f\xacc\x07\xbe\xbf\n\x11R\xf0\x1dX\xda" \
                b"w\xe3\n\x19\xcd\xeds<ie-\xc8y\xfb,4S\xbb8wj\xef\xe6\x12\x1e<\xf8\xde<Y\xa8'\xcc"
         transaction_hash = bytes.fromhex('feb5df818d0120d3d08853a375e802267ea2cdfb80bfde37027606fac5219e2f')
-        st = Stack([sig1, sig2, b'\2', key1, key2, key3, b'\3'])
+        st = Stack([b'', sig1, sig2, b'\2', key1, key2, key3, b'\3'])
         self.assertTrue(st.op_checkmultisig(message=transaction_hash))
         self.assertEqual(st, [b'\1'])
 
@@ -542,9 +542,23 @@ class TestStack(unittest.TestCase):
         key2 = b'\x042J\xef\x0f65R"n\xf7@\xff|\x82\xacI\x80\x9am\xee\x16y\xde<\x9c~|\x14\x0b\x04\x16\x05;\xe3\x8d\x19\xc9?\xbeM\xd7\x1b\xfds\xaa?\rK\x87\xe1\x92\x06_\xb3X3\xc4B\xb8qn\x96\x8d?'
         key3 = b"\x04\x13\x07\x04Za\xc6\x9c\x84\x03\xb1\x07n\x0f4\xa8=\r\xcc\x1f\xacc\x07\xbe\xbf\n\x11R\xf0\x1dX\xdaw\xe3\n\x19\xcd\xeds<ie-\xc8y\xfb,4S\xbb8wj\xef\xe6\x12\x1e<\xf8\xde<Y\xa8'\xcc"
         transaction_hash = bytes.fromhex('feb5df818d0120d3d08853a375e802267ea2cdfb80bfde37027606fac5219e2f')
-        st = Stack([sig1, sig2, b'\2', key1, key2, key3, b'\3'])
+        st = Stack([b'', sig1, sig2, b'\2', key1, key2, key3, b'\3'])
         self.assertTrue(st.op_checkmultisigverify(message=transaction_hash))
         self.assertEqual(st, [])
+
+    def test_stack_op_checkmultisig_validation(self):
+        st = Stack([b'', b'', b'key', b'\x01'])
+        self.assertTrue(st.op_checkmultisig(b''))
+        self.assertEqual(st, [b'\1'])
+
+        missing_dummy = Stack([b'sig', b'\x01', b'key', b'\x01'])
+        original = missing_dummy.copy()
+        self.assertFalse(missing_dummy.op_checkmultisig(b''))
+        self.assertEqual(missing_dummy, original)
+
+        too_many_signatures = Stack([b'', b'a', b'b', b'\x02', b'key', b'\x01'])
+        self.assertFalse(too_many_signatures.op_checkmultisig(b''))
+        self.assertFalse(Stack([encode_num(21)]).op_checkmultisig(b''))
 
     def test_op_nops(self):
         for n in [None, 1] + list(range(4, 11)):
@@ -843,18 +857,18 @@ class TestScript(unittest.TestCase, CustomAssertions):
             '52210375e00eb72e29da82b89367947f29ef34afb75e8654f6ea368e0acdfd92976b7c2103a1b26313f430c4b15bb1fdce6632'
             '07659d8cac749a0e53d70eff01874496feff2103c96d495bfdd5ba4145e3e046fee45e84a8a48ad05bd8dbb395c011a32cf9f8'
             '8053ae')
-        witnesses = varstr(bytes.fromhex(
-                        '304402200ff7be6d618235673218107f7f5ffcefeaed5b045dc01a88b7253ec8cc053ec50'
-                        '22039b2eaa510d3a5cf634377e8dfa95061d9ad81e83a334c8cb03084cee110faf301')) + \
+        witnesses = varstr(b'') + varstr(bytes.fromhex(
+            '304402200ff7be6d618235673218107f7f5ffcefeaed5b045dc01a88b7253ec8cc053ec50'
+            '22039b2eaa510d3a5cf634377e8dfa95061d9ad81e83a334c8cb03084cee110faf301')) + \
                     varstr(bytes.fromhex(
                         '3044022026312b6c39a71168113aaf7073bc904b1c77b4253e741e60de78ff16239cfe6202205cc9c4d6905a9b'
                         '3cebd970d91261896cb7ade4d198d16112651ac6833083b49e01')) + redeemscript
 
         script = witnesses + lock_script
         s = Script.parse_bytes(script)
-        self.assertEqual(s.blueprint, ['signature', 'signature', 82, 'key', 'key', 'key', 83, 174, 168, 'data-32', 135])
+        self.assertEqual(s.blueprint, [0, 'signature', 'signature', 82, 'key', 'key', 'key', 83, 174, 168, 'data-32', 135])
         self.assertEqual(s.script_types, ['unknown'])
-        self.assertEqual(str(s), "signature signature OP_2 key key key OP_3 OP_CHECKMULTISIG OP_SHA256 data-32 OP_EQUAL")
+        self.assertEqual(str(s), "OP_0 signature signature OP_2 key key key OP_3 OP_CHECKMULTISIG OP_SHA256 data-32 OP_EQUAL")
         transaction_hash = bytes.fromhex('43f0f6dfb58acc8ed05f5afc224c2f6c50523230bfcba5e5fd91d345e8a159ab')
         data = {'redeemscript': redeemscript}
         self.assertTrue(s.evaluate(message=transaction_hash, env_data=data))

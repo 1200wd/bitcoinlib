@@ -772,7 +772,8 @@ class Script(object):
                         if method_name == 'op_checksig' or method_name == 'op_checksigverify':
                             res = method(self.message)
                         elif method_name == 'op_checkmultisig':
-                            method(self.message, self.env_data)
+                            if not method(self.message, self.env_data):
+                                return False
                             res = self.stack.op_verify()
                             self.stack.append(self.env_data['redeemscript'])
                         elif method_name == 'op_checkmultisigverify':
@@ -1237,26 +1238,41 @@ class Stack(list):
         return self.op_checksig(message, None) and self.op_verify()
 
     def op_checkmultisig(self, message, data=None):
-        n = decode_num(self.pop())
-        pubkeys = []
-        for _ in range(n):
-            pubkeys.append(self.pop())
-        m = decode_num(self.pop())
-        signatures = []
-        for _ in range(m):
-            signatures.append(self.pop())
-        if len(self):
-            # OP_CHECKMULTISIG bug
-            self.pop()
-        sigcount = 0
-        for pubkey in pubkeys:
-            s = Signature.parse_bytes(signatures[sigcount])
-            if s.verify(message, pubkey):
-                sigcount += 1
-                if sigcount >= len(signatures):
-                    break
+        if not self or len(self[-1]) > 4:
+            return False
+        n = decode_num(self[-1])
+        if n < 0 or n > 20 or len(self) < n + 2:
+            return False
+        m_index = len(self) - n - 2
+        if len(self[m_index]) > 4:
+            return False
+        m = decode_num(self[m_index])
+        if m < 0 or m > n:
+            return False
+        required_items = m + n + 3  # Includes the historical CHECKMULTISIG dummy item
+        if len(self) < required_items:
+            return False
 
-        if sigcount == len(signatures):
+        start = len(self) - required_items
+        signatures = self[start + 1:start + 1 + m]
+        pubkeys_start = start + m + 2
+        pubkeys = self[pubkeys_start:pubkeys_start + n]
+        del self[start:]
+
+        signature_index = 0
+        for key_index, pubkey in enumerate(pubkeys):
+            if signature_index == m:
+                break
+            try:
+                signature = Signature.parse_bytes(signatures[signature_index])
+                if signature.verify(message, pubkey):
+                    signature_index += 1
+            except Exception:
+                break
+            if m - signature_index > n - key_index - 1:
+                break
+
+        if signature_index == m:
             self.append(b'\1')
         else:
             self.append(b'')
