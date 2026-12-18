@@ -1286,11 +1286,16 @@ class TestTransactions(unittest.TestCase):
         t.add_output(1000, k.address())
         t.sign(k)
         inp = t.inputs[0]
+        # Seed the signing fields kept by older versions to exercise scrubbing on export.
+        legacy_sig = inp.signatures[0]
+        legacy_sig.secret = k.secret
+        legacy_sig.k = 1
         t2 = Transaction(witness_type='segwit')
-        t2.add_input('aa' * 32, 0, value=1500, signatures=[inp.signatures[0]], unlocking_script=inp.unlocking_script,
+        t2.add_input('aa' * 32, 0, value=1500, signatures=[legacy_sig], unlocking_script=inp.unlocking_script,
                      witnesses=inp.witnesses, witness_type='p2sh-segwit')
         t2.add_output(1000, k.address())
         self.assertIsNotNone(t2.inputs[0].script.signatures[0].secret)
+        self.assertIsNotNone(t2.inputs[0].script.signatures[0].k)
 
         t3 = pickle.loads(pickle.dumps(t2.public()))
         script = t3.inputs[0].script
@@ -1381,8 +1386,7 @@ class TestTransactionsScripts(unittest.TestCase, CustomAssertions):
         self.assertEqual(t.signature_hash(sign_id=0).hex(),
                          '67b94bf5a5c17a5f6b2bedbefc51a17db669ce7ff3bbbc4943cfd876d68df986')
         t.sign_and_update()
-        if USE_FASTECDSA:
-            self.assertEqual(t.txid, "3216789c4333e4d00b5112e4fc6c1697f976b0aa11a52ba1004c1bade456b679")
+        self.assertEqual(t.txid, "3216789c4333e4d00b5112e4fc6c1697f976b0aa11a52ba1004c1bade456b679")
 
     def test_transaction_sign_p2pk_value(self):
         wif = 'tprv8ZgxMBicQKsPdx411rqb5SjGvY43Bjc2PyhU2UCVtbEwCDSyKzHhaM88XaKHe5LcyNVdwWgG9NBut4oytRLbhr7iHbJ7KxioG' \
