@@ -1042,15 +1042,15 @@ class Stack(list):
         return True
 
     def op_not(self):
-        if not self.is_arithmetic():
-            return False
-        self.append(b'\1' if self.pop() == b'' else b'')
+        if not self:
+            raise IndexError("Not enough items in list to run operation. Items 0, expected 1")
+        self.append(b'' if _cast_to_bool(self.pop()) else b'\1')
         return True
 
     def op_0notequal(self):
-        if not self.is_arithmetic():
-            return False
-        self.append(b'' if self.pop() == b'' else b'\1')
+        if not self:
+            raise IndexError("Not enough items in list to run operation. Items 0, expected 1")
+        self.append(b'\1' if _cast_to_bool(self.pop()) else b'')
         return True
 
     def op_add(self):
@@ -1076,22 +1076,22 @@ class Stack(list):
         return True
 
     def op_booland(self):
-        if not self.is_arithmetic(2):
-            return False
+        if len(self) < 2:
+            raise IndexError("Not enough items in list to run operation. Items %d, expected 2" % len(self))
         a = self.pop()
         b = self.pop()
-        if a != b'' and b != b'':
+        if _cast_to_bool(a) and _cast_to_bool(b):
             self.append(b'\1')
         else:
             self.append(b'')
         return True
 
     def op_boolor(self):
-        if not self.is_arithmetic(2):
-            return False
+        if len(self) < 2:
+            raise IndexError("Not enough items in list to run operation. Items %d, expected 2" % len(self))
         a = self.pop()
         b = self.pop()
-        if a != b'' or b != b'':
+        if _cast_to_bool(a) or _cast_to_bool(b):
             self.append(b'\1')
         else:
             self.append(b'')
@@ -1100,20 +1100,21 @@ class Stack(list):
     def op_numequal(self):
         if not self.is_arithmetic(2):
             return False
-        if self.pop() == self.pop():
+        if self.pop_as_number() == self.pop_as_number():
             self.append(b'\1')
         else:
             self.append(b'')
         return True
 
     def op_numequalverify(self):
-        self.op_numequal()
+        if not self.op_numequal():
+            return False
         return self.op_verify()
 
     def op_numnotequal(self):
         if not self.is_arithmetic(2):
             return False
-        if self.pop() != self.pop():
+        if self.pop_as_number() != self.pop_as_number():
             self.append(b'\1')
         else:
             self.append(b'')
