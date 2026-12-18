@@ -951,7 +951,9 @@ class Stack(list):
     def op_ifdup(self):
         if not len(self):
             raise ValueError("Stack op_ifdup method requires minimum of 1 stack item")
-        return _cast_to_bool(self[-1])
+        if _cast_to_bool(self[-1]):
+            self.append(self[-1])
+        return True
 
     def op_depth(self):
         self.append(encode_num(len(self)))
