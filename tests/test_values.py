@@ -63,6 +63,12 @@ class TestValue(unittest.TestCase):
         self.assertEqual(Value.from_satoshi(10000, 'm'), '0.10000 mBTC')
         self.assertNotEqual(Value.from_satoshi(10001, 'm'), '0.10000 mBTC')
 
+    def test_value_unknown_currency_symbol(self):
+        # Unknown denominator prefix or currency must raise, not silently become 1 BTC
+        for value in ['1 uBTC', '1 xyz', '1 BTCX', '1 foo']:
+            with self.assertRaises(ValueError, msg=value):
+                Value(value)
+
     def test_value_class_rounding(self):
         self.assertEqual(str(Value('12.123456785')), '12.12345679 BTC')
         self.assertEqual(str(Value('12.1234567849')), '12.12345678 BTC')
