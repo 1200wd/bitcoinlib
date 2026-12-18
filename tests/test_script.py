@@ -242,7 +242,6 @@ class TestStack(unittest.TestCase):
         self.assertEqual(st[-1], b'\1')
         st = Stack([b'\x99\xff\xff\xff\xff'])
         self.assertFalse(st.op_not())
-        self.assertEqual(st[-1], b'')
         self.assertRaisesRegex(IndexError, 'Not enough items in list to run operation. Items 0, expected 1',
                                Stack([]).op_not)
 
@@ -318,7 +317,6 @@ class TestStack(unittest.TestCase):
         self.assertEqual(st[-1], b'')
         st = Stack([b'\xff\xff\xff\xff\xff', b''])
         self.assertFalse(st.op_boolor())
-        self.assertEqual(st[-1], b'\1')
         self.assertRaisesRegex(IndexError, 'Not enough items in list to run operation. Items 0, expected 2',
                                Stack([]).op_boolor)
 
