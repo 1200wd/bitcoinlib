@@ -6,6 +6,8 @@
 #
 
 from bitcoinlib.scripts import *
+from bitcoinlib.keys import sign as sign_digest
+from bitcoinlib.transactions import Transaction, SIGHASH_ALL, SIGHASH_NONE, SIGHASH_ANYONECANPAY
 import unittest
 from tests.test_custom import CustomAssertions
 from unittest.mock import patch
@@ -19,10 +21,33 @@ class TestStack(unittest.TestCase):
         self.assertTrue(st.op_nop())
         self.assertEqual(st, [])
 
+    def test_stack_op_altstack(self):
+        st = Stack([b'first', b''])
+        self.assertTrue(st.op_toaltstack())
+        self.assertTrue(st.op_toaltstack())
+        self.assertEqual(st, [])
+        self.assertEqual(st.altstack, [b'', b'first'])
+        self.assertTrue(st.op_fromaltstack())
+        self.assertTrue(st.op_fromaltstack())
+        self.assertEqual(st, [b'first', b''])
+        self.assertEqual(st.altstack, [])
+
+        self.assertFalse(st.op_fromaltstack())
+        self.assertEqual(st, [b'first', b''])
+        self.assertEqual(st.altstack, [])
+        self.assertFalse(Stack().op_toaltstack())
+
+        other = Stack()
+        self.assertTrue(st.op_toaltstack())
+        self.assertEqual(other.altstack, [])
+
     def test_stack_op_verify(self):
         self.assertTrue(Stack([b'1']).op_verify())
         self.assertTrue(Stack([b'F']).op_verify())
         self.assertFalse(Stack([b'']).op_verify())
+        self.assertFalse(Stack([b'\x00']).op_verify())
+        self.assertFalse(Stack([b'\x80']).op_verify())
+        self.assertFalse(Stack([b'\x00\x80']).op_verify())
         self.assertRaisesRegex(IndexError, "pop from empty list", Stack([]).op_verify)
 
     def test_stack_op_return(self):
@@ -76,6 +101,11 @@ class TestStack(unittest.TestCase):
         st = Stack([b'1'])
         self.assertTrue(st.op_ifdup())
         self.assertEqual(st, [b'1', b'1'])
+        for zero in (b'\x00', b'\x80', b'\x00\x80'):
+            with self.subTest(zero=zero.hex()):
+                st = Stack([zero])
+                self.assertTrue(st.op_ifdup())
+                self.assertEqual(st, [zero])
         st = Stack([])
         self.assertRaisesRegex(ValueError, 'Stack op_ifdup method requires minimum of 1 stack item', st.op_ifdup)
 
@@ -120,6 +150,9 @@ class TestStack(unittest.TestCase):
         st = Stack.from_ints([1, 2, 3, 3])
         self.assertRaisesRegex(IndexError, 'list index out of range', st.op_pick)
         self.assertFalse(Stack.from_ints([1, 2, 3, -1]).op_pick())
+        st = Stack([b'\x01', b'\x00\x00\x00\x00\x00'])
+        self.assertFalse(st.op_pick())
+        self.assertEqual(st, [b'\x01', b'\x00\x00\x00\x00\x00'])
 
     def test_stack_op_roll(self):
         st = Stack.from_ints([1, 2, 3, 2])
@@ -131,6 +164,9 @@ class TestStack(unittest.TestCase):
         st = Stack.from_ints([1, 2, 3, 3])
         self.assertRaisesRegex(IndexError, 'pop index out of range', st.op_roll)
         self.assertFalse(Stack.from_ints([1, 2, 3, -1]).op_roll())
+        st = Stack([b'\x01', b'\x00\x00\x00\x00\x00'])
+        self.assertFalse(st.op_roll())
+        self.assertEqual(st, [b'\x01', b'\x00\x00\x00\x00\x00'])
 
     def test_stack_op_rot(self):
         st = Stack.from_ints([1, 2, 3])
@@ -173,8 +209,18 @@ class TestStack(unittest.TestCase):
         st = Stack.from_ints([1, 2])
         self.assertFalse(st.op_equalverify())
 
-    # # 'op_reserved1': used by op_if
-    # # 'op_reserved2': used by op_if
+    def test_stack_op_ver(self):
+        st = Stack([b'\x01'])
+        self.assertFalse(st.op_ver())
+        self.assertEqual(st, [b'\x01'])
+
+    def test_stack_op_reserved_opcodes(self):
+        for method_name in ('op_reserved', 'op_reserved1', 'op_reserved2', 'op_invalidopcode'):
+            with self.subTest(method=method_name):
+                stack = Stack([b'\x01'])
+                original = stack.copy()
+                self.assertFalse(getattr(stack, method_name)())
+                self.assertEqual(stack, original)
 
     def test_stack_op_1add(self):
         st = Stack.from_ints([5])
@@ -210,6 +256,45 @@ class TestStack(unittest.TestCase):
         self.assertRaisesRegex(IndexError, 'Not enough items in list to run operation. Items 0, expected 1',
                                Stack([]).op_abs)
 
+    def test_stack_op_2mul(self):
+        for value in (3, -3, 0):
+            with self.subTest(value=value):
+                st = Stack.from_ints([value])
+                self.assertTrue(st.op_2mul())
+                self.assertEqual(st, [encode_num(value * 2)])
+
+        st = Stack([b'\x01\x00'])
+        self.assertTrue(st.op_2mul())
+        self.assertEqual(st, [encode_num(2)])
+
+        st = Stack.from_ints([2 ** 31 - 1])
+        self.assertTrue(st.op_2mul())
+        self.assertEqual(st, [encode_num((2 ** 31 - 1) * 2)])
+        self.assertGreater(len(st[0]), 4)
+
+        st = Stack([b'\x01\x00\x00\x00\x00'])
+        self.assertFalse(st.op_2mul())
+        self.assertEqual(st, [b'\x01\x00\x00\x00\x00'])
+        self.assertRaisesRegex(IndexError, 'Not enough items in list to run operation. Items 0, expected 1',
+                               Stack([]).op_2mul)
+
+    def test_stack_op_2div(self):
+        for value, expected in ((7, 3), (-7, -3), (3, 1), (-3, -1), (1, 0), (-1, 0), (0, 0)):
+            with self.subTest(value=value):
+                st = Stack.from_ints([value])
+                self.assertTrue(st.op_2div())
+                self.assertEqual(st, [encode_num(expected)])
+
+        st = Stack([b'\x03\x00'])
+        self.assertTrue(st.op_2div())
+        self.assertEqual(st, [encode_num(1)])
+
+        st = Stack([b'\x01\x00\x00\x00\x00'])
+        self.assertFalse(st.op_2div())
+        self.assertEqual(st, [b'\x01\x00\x00\x00\x00'])
+        self.assertRaisesRegex(IndexError, 'Not enough items in list to run operation. Items 0, expected 1',
+                               Stack([]).op_2div)
+
     def test_stack_op_not(self):
         st = Stack([b''])
         self.assertTrue(st.op_not())
@@ -220,7 +305,14 @@ class TestStack(unittest.TestCase):
         st = Stack([b'\x99\xff'])
         self.assertTrue(st.op_not())
         self.assertEqual(st[-1], b'')
-        self.assertFalse(Stack([b'\x99\xff\xff\xff\xff']).op_not())
+        st = Stack([b'\x80'])
+        self.assertTrue(st.op_not())
+        self.assertEqual(st[-1], b'\1')
+        st = Stack([b'\x00\x80'])
+        self.assertTrue(st.op_not())
+        self.assertEqual(st[-1], b'\1')
+        st = Stack([b'\x99\xff\xff\xff\xff'])
+        self.assertFalse(st.op_not())
         self.assertRaisesRegex(IndexError, 'Not enough items in list to run operation. Items 0, expected 1',
                                Stack([]).op_not)
 
@@ -234,7 +326,11 @@ class TestStack(unittest.TestCase):
         st = Stack([b'\x99\xff'])
         self.assertTrue(st.op_0notequal())
         self.assertEqual(st[-1], b'\1')
-        self.assertFalse(Stack([b'\x99\xff\xff\xff\xff']).op_0notequal())
+        st = Stack([b'\x80'])
+        self.assertTrue(st.op_0notequal())
+        self.assertEqual(st[-1], b'')
+        st = Stack([b'\x99\xff\xff\xff\xff'])
+        self.assertFalse(st.op_0notequal())
         self.assertRaisesRegex(IndexError, 'Not enough items in list to run operation. Items 0, expected 1',
                                Stack([]).op_0notequal)
 
@@ -258,6 +354,51 @@ class TestStack(unittest.TestCase):
         self.assertRaisesRegex(IndexError, "Not enough items in list to run operation. Items 1, expected 2",
                                st.op_sub)
 
+    def test_stack_op_mul(self):
+        for values, expected in (((5, -2), -10), ((-5, -2), 10), ((0, 5), 0)):
+            with self.subTest(values=values):
+                st = Stack.from_ints(values)
+                self.assertTrue(st.op_mul())
+                self.assertEqual(st, [encode_num(expected)])
+
+        st = Stack([b'\x03\x00', b'\x02'])
+        self.assertTrue(st.op_mul())
+        self.assertEqual(st, [encode_num(6)])
+
+        st = Stack.from_ints([2 ** 31 - 1, 2 ** 31 - 1])
+        self.assertTrue(st.op_mul())
+        self.assertEqual(st, [encode_num((2 ** 31 - 1) ** 2)])
+        self.assertGreater(len(st[0]), 4)
+
+        st = Stack([b'\x01', b'\x00\x00\x00\x00\x00'])
+        self.assertFalse(st.op_mul())
+        self.assertEqual(st, [b'\x01', b'\x00\x00\x00\x00\x00'])
+        self.assertRaisesRegex(IndexError, 'Not enough items in list to run operation. Items 1, expected 2',
+                               Stack([b'\x01']).op_mul)
+
+    def test_stack_op_div(self):
+        for values, expected in (((7, 3), 2), ((-7, 3), -2), ((7, -3), -2), ((-7, -3), 2), ((1, 2), 0)):
+            with self.subTest(values=values):
+                st = Stack.from_ints(values)
+                self.assertTrue(st.op_div())
+                self.assertEqual(st, [encode_num(expected)])
+
+        st = Stack([b'\x07\x00', b'\x03'])
+        self.assertTrue(st.op_div())
+        self.assertEqual(st, [encode_num(2)])
+
+        for zero in (b'', b'\x00', b'\x00\x00', b'\x80', b'\x00\x80'):
+            with self.subTest(zero=zero.hex()):
+                st = Stack([b'\x07', zero])
+                self.assertFalse(st.op_div())
+                self.assertEqual(st, [b'\x07', zero])
+
+        st = Stack([b'\x01', b'\x00\x00\x00\x00\x00'])
+        self.assertFalse(st.op_div())
+        self.assertEqual(st, [b'\x01', b'\x00\x00\x00\x00\x00'])
+        self.assertRaisesRegex(IndexError, 'Not enough items in list to run operation. Items 1, expected 2',
+                               Stack([b'\x01']).op_div)
+
     def test_stack_op_booland(self):
         st = Stack([b'', b''])
         self.assertTrue(st.op_booland())
@@ -267,6 +408,12 @@ class TestStack(unittest.TestCase):
         self.assertEqual(st[-1], b'')
         st = Stack([b'\1', b'\1'])
         self.assertTrue(st.op_booland())
+        self.assertEqual(st[-1], b'\1')
+        st = Stack([b'\x80', b'\1'])
+        self.assertTrue(st.op_booland())
+        self.assertEqual(st[-1], b'')
+        st = Stack([b'\xff\xff\xff\xff\xff', b'\1'])
+        self.assertFalse(st.op_booland())
         self.assertEqual(st[-1], b'\1')
         self.assertRaisesRegex(IndexError, 'Not enough items in list to run operation. Items 0, expected 2',
                                Stack([]).op_booland)
@@ -281,6 +428,11 @@ class TestStack(unittest.TestCase):
         st = Stack([b'\1', b'\1'])
         self.assertTrue(st.op_boolor())
         self.assertEqual(st[-1], b'\1')
+        st = Stack([b'\x80', b''])
+        self.assertTrue(st.op_boolor())
+        self.assertEqual(st[-1], b'')
+        st = Stack([b'\xff\xff\xff\xff\xff', b''])
+        self.assertFalse(st.op_boolor())
         self.assertRaisesRegex(IndexError, 'Not enough items in list to run operation. Items 0, expected 2',
                                Stack([]).op_boolor)
 
@@ -291,6 +443,9 @@ class TestStack(unittest.TestCase):
         st = Stack([b'\x08', b'\x07'])
         self.assertTrue(st.op_numequal())
         self.assertEqual(st[-1], b'')
+        st = Stack([b'\x01', b'\x01\x00'])
+        self.assertTrue(st.op_numequal())
+        self.assertEqual(st[-1], b'\1')
         self.assertRaisesRegex(IndexError, 'Not enough items in list to run operation. Items 0, expected 2',
                                Stack([]).op_numequal)
 
@@ -299,6 +454,9 @@ class TestStack(unittest.TestCase):
         self.assertTrue(st.op_numequalverify())
         st = Stack([b'\x08', b'\x07'])
         self.assertFalse(st.op_numequalverify())
+        st = Stack([b'\x01', b'\x00\x00\x00\x80\x00'])
+        self.assertFalse(st.op_numequalverify())
+        self.assertEqual(st, [b'\x01', b'\x00\x00\x00\x80\x00'])
 
     def test_stack_op_numnotequal(self):
         st = Stack([b'\x89', b'\x89'])
@@ -307,6 +465,9 @@ class TestStack(unittest.TestCase):
         st = Stack([b'\x82', b'\x02'])
         self.assertTrue(st.op_numnotequal())
         self.assertEqual(st[-1], b'\1')
+        st = Stack([b'\x01', b'\x01\x00'])
+        self.assertTrue(st.op_numnotequal())
+        self.assertEqual(st[-1], b'')
         self.assertRaisesRegex(IndexError, 'Not enough items in list to run operation. Items 0, expected 2',
                                Stack([]).op_numnotequal)
 
@@ -486,7 +647,7 @@ class TestStack(unittest.TestCase):
         key3 = b"\x04\x13\x07\x04Za\xc6\x9c\x84\x03\xb1\x07n\x0f4\xa8=\r\xcc\x1f\xacc\x07\xbe\xbf\n\x11R\xf0\x1dX\xda" \
                b"w\xe3\n\x19\xcd\xeds<ie-\xc8y\xfb,4S\xbb8wj\xef\xe6\x12\x1e<\xf8\xde<Y\xa8'\xcc"
         transaction_hash = bytes.fromhex('feb5df818d0120d3d08853a375e802267ea2cdfb80bfde37027606fac5219e2f')
-        st = Stack([sig1, sig2, b'\2', key1, key2, key3, b'\3'])
+        st = Stack([b'', sig1, sig2, b'\2', key1, key2, key3, b'\3'])
         self.assertTrue(st.op_checkmultisig(message=transaction_hash))
         self.assertEqual(st, [b'\1'])
 
@@ -497,9 +658,23 @@ class TestStack(unittest.TestCase):
         key2 = b'\x042J\xef\x0f65R"n\xf7@\xff|\x82\xacI\x80\x9am\xee\x16y\xde<\x9c~|\x14\x0b\x04\x16\x05;\xe3\x8d\x19\xc9?\xbeM\xd7\x1b\xfds\xaa?\rK\x87\xe1\x92\x06_\xb3X3\xc4B\xb8qn\x96\x8d?'
         key3 = b"\x04\x13\x07\x04Za\xc6\x9c\x84\x03\xb1\x07n\x0f4\xa8=\r\xcc\x1f\xacc\x07\xbe\xbf\n\x11R\xf0\x1dX\xdaw\xe3\n\x19\xcd\xeds<ie-\xc8y\xfb,4S\xbb8wj\xef\xe6\x12\x1e<\xf8\xde<Y\xa8'\xcc"
         transaction_hash = bytes.fromhex('feb5df818d0120d3d08853a375e802267ea2cdfb80bfde37027606fac5219e2f')
-        st = Stack([sig1, sig2, b'\2', key1, key2, key3, b'\3'])
+        st = Stack([b'', sig1, sig2, b'\2', key1, key2, key3, b'\3'])
         self.assertTrue(st.op_checkmultisigverify(message=transaction_hash))
         self.assertEqual(st, [])
+
+    def test_stack_op_checkmultisig_validation(self):
+        st = Stack([b'', b'', b'key', b'\x01'])
+        self.assertTrue(st.op_checkmultisig(b''))
+        self.assertEqual(st, [b'\1'])
+
+        missing_dummy = Stack([b'sig', b'\x01', b'key', b'\x01'])
+        original = missing_dummy.copy()
+        self.assertFalse(missing_dummy.op_checkmultisig(b''))
+        self.assertEqual(missing_dummy, original)
+
+        too_many_signatures = Stack([b'', b'a', b'b', b'\x02', b'key', b'\x01'])
+        self.assertFalse(too_many_signatures.op_checkmultisig(b''))
+        self.assertFalse(Stack([encode_num(21)]).op_checkmultisig(b''))
 
     def test_op_nops(self):
         for n in [None, 1] + list(range(4, 11)):
@@ -522,8 +697,157 @@ class TestStack(unittest.TestCase):
         st = Stack([encode_num(cur_timestamp+100)])
         self.assertFalse(st.op_checklocktimeverify(sequence=0xfffffffe, tx_locktime=cur_timestamp))
 
-    # TODO: Add
-    # def test_op_checksequenceverify(self):
+        self.assertTrue(Stack([b'']).op_checklocktimeverify(sequence=1, tx_locktime=0))
+        self.assertFalse(Stack([encode_num(100000000)]).op_checklocktimeverify(
+            sequence=1, tx_locktime=500000000))
+        self.assertFalse(Stack([encode_num(499999999)]).op_checklocktimeverify(
+            sequence=1, tx_locktime=500000000))
+        self.assertTrue(Stack([encode_num(500000000)]).op_checklocktimeverify(
+            sequence=1, tx_locktime=500000000))
+        self.assertTrue(Stack([encode_num(2 ** 32)]).op_checklocktimeverify(
+            sequence=1, tx_locktime=2 ** 32))
+        self.assertFalse(Stack([encode_num(2 ** 40)]).op_checklocktimeverify(
+            sequence=1, tx_locktime=2 ** 40))
+        self.assertFalse(Stack([b'']).op_checklocktimeverify(sequence=1, tx_locktime=None))
+
+    def test_op_checksequenceverify(self):
+        disable_flag = 1 << 31
+        type_flag = 1 << 22
+        cases = [
+            (5, 5, 2, True),
+            (6, 5, 2, False),
+            (type_flag | 2, type_flag | 2, 2, True),
+            (type_flag | 2, type_flag | 1, 2, False),
+            (type_flag | 1, 1, 2, False),
+            (1, 1, 1, False),
+            (1, 0xffffffff, 2, False),
+            (0x00410005, 0x00c20007, 2, True),  # Reserved bits are ignored
+            (1, 1, 0xffffffff, True),  # Version is interpreted as an unsigned 32-bit value
+            (1, 1, -1, True),
+        ]
+        for required, sequence, version, expected in cases:
+            with self.subTest(required=required, sequence=sequence, version=version):
+                stack = Stack([encode_num(required)])
+                original = stack.copy()
+                self.assertEqual(stack.op_checksequenceverify(sequence, version), expected)
+                self.assertEqual(stack, original)
+
+        # Five-byte Script numbers are permitted, and minimal encoding is not required by CSV.
+        stack = Stack([b'\x05\x00\x00\x00\x00'])
+        self.assertTrue(stack.op_checksequenceverify(sequence=5, version=2))
+        self.assertEqual(stack, [b'\x05\x00\x00\x00\x00'])
+
+        # The operand disable flag makes CSV a NOP before transaction context is consulted.
+        for operand in (disable_flag, disable_flag | 1):
+            with self.subTest(disabled_operand=operand):
+                stack = Stack([encode_num(operand)])
+                self.assertTrue(stack.op_checksequenceverify())
+                self.assertEqual(stack, [encode_num(operand)])
+
+        invalid_operands = [b'\x81', b'\x01\x00\x00\x00\x00\x00']
+        for operand in invalid_operands:
+            with self.subTest(operand=operand.hex()):
+                stack = Stack([operand])
+                self.assertFalse(stack.op_checksequenceverify(sequence=5, version=2))
+                self.assertEqual(stack, [operand])
+
+        for sequence, version in ((None, 2), (5, None), (-1, 2), (1 << 32, 2), (5, 1 << 32),
+                                  (5, -(1 << 31) - 1)):
+            with self.subTest(sequence=sequence, version=version):
+                stack = Stack([encode_num(1)])
+                self.assertFalse(stack.op_checksequenceverify(sequence, version))
+                self.assertEqual(stack, [encode_num(1)])
+        self.assertFalse(Stack([]).op_checksequenceverify(sequence=5, version=2))
+
+    def test_script_checksequenceverify_context(self):
+        script = Script.parse_str('5 OP_CHECKSEQUENCEVERIFY 1')
+        self.assertTrue(script.evaluate(env_data={'sequence': 5, 'version': 2}))
+        self.assertFalse(Script.parse_str('5 OP_CHECKSEQUENCEVERIFY 1').evaluate())
+
+        disabled_operand = Script([encode_num(1 << 31), op.op_checksequenceverify, op.op_1])
+        self.assertTrue(disabled_operand.evaluate())
+
+        skipped_csv = Script([op.op_0, op.op_if, op.op_1, op.op_checksequenceverify,
+                              op.op_endif, op.op_1])
+        self.assertTrue(skipped_csv.evaluate())
+
+    def test_checksig_code_separator_legacy(self):
+        key = Key(1)
+        hash_type = SIGHASH_NONE | SIGHASH_ANYONECANPAY
+        # The first separator is skipped. The executed separator is followed by a non-minimal key push and a
+        # pushed 0xab byte, which must be preserved as data in the legacy scriptCode.
+        script_prefix = bytes([op.op_0, op.op_if, op.op_codeseparator, op.op_endif, op.op_codeseparator])
+        script_code = b'\x4c\x01\xab\x75\x4c\x21' + key.public_byte + bytes([op.op_checksig])
+        script = script_prefix + script_code
+        transaction = Transaction(witness_type='legacy')
+        transaction.add_input(b'\x11' * 32, 0, locking_script=script, witness_type='legacy')
+        transaction.add_output(1000, key.address())
+        digest = transaction.signature_hash(0, hash_type, 'legacy', script_code=script_code)
+        signature = sign_digest(digest, key, hash_type=hash_type).as_der_encoded()
+        context = {'transaction': transaction, 'input_index': 0, 'witness_type': 'legacy'}
+
+        self.assertTrue(Script.parse_bytes(script).evaluate(env_data=context, initial_stack=[signature]))
+        self.assertFalse(Script.parse_bytes(script).evaluate(message=digest, initial_stack=[signature]))
+        self.assertFalse(Script.parse_bytes(script).evaluate(initial_stack=[signature]))
+
+        verify_script_code = script_code[:-1] + bytes([op.op_checksigverify, op.op_1])
+        verify_script = script_prefix + verify_script_code
+        verify_digest = transaction.signature_hash(0, hash_type, 'legacy', script_code=verify_script_code)
+        verify_signature = sign_digest(verify_digest, key, hash_type=hash_type).as_der_encoded()
+        self.assertTrue(Script.parse_bytes(verify_script).evaluate(env_data=context,
+                                                                   initial_stack=[verify_signature]))
+
+        altered_script = script_prefix + script_code.replace(b'\x75', bytes([op.op_nop1]), 1)
+        self.assertFalse(Script.parse_bytes(altered_script).evaluate(env_data=context, initial_stack=[signature]))
+
+    def test_checksig_legacy_signature_deletion(self):
+        key = Key(1)
+        hash_type = SIGHASH_ALL
+        key_push = b'\x4c\x21' + key.public_byte
+        script_code_without_signature = bytes([op.op_drop]) + key_push + bytes([op.op_checksig])
+        transaction = Transaction(witness_type='legacy')
+        transaction.add_input(b'\x12' * 32, 0, witness_type='legacy')
+        transaction.add_output(1000, key.address())
+        digest = transaction.signature_hash(0, hash_type, 'legacy', script_code=script_code_without_signature)
+        signature = sign_digest(digest, key, hash_type=hash_type).as_der_encoded()
+        script = bytes([op.op_codeseparator, len(signature)]) + signature + script_code_without_signature
+        transaction.inputs[0].locking_script = script
+
+        self.assertTrue(Script.parse_bytes(script).evaluate(
+            env_data={'transaction': transaction, 'input_index': 0, 'witness_type': 'legacy'},
+            initial_stack=[signature]))
+
+    def test_checkmultisig_code_separator(self):
+        key = Key(1)
+        script = bytes([op.op_codeseparator, op.op_1]) + b'\x4c\x21' + key.public_byte + \
+            bytes([op.op_1, op.op_checkmultisig])
+        script_code = script[1:]
+        transaction = Transaction(witness_type='legacy')
+        transaction.add_input(b'\x13' * 32, 0, locking_script=script, witness_type='legacy')
+        transaction.add_output(1000, key.address())
+        digest = transaction.signature_hash(0, SIGHASH_ALL, 'legacy', script_code=script_code)
+        signature = sign_digest(digest, key, hash_type=SIGHASH_ALL).as_der_encoded()
+        context = {'transaction': transaction, 'input_index': 0, 'witness_type': 'legacy', 'redeemscript': script}
+
+        self.assertTrue(Script.parse_bytes(script).evaluate(env_data=context, initial_stack=[b'', signature]))
+
+    def test_checksig_code_separator_segwit_v0(self):
+        key = Key(1)
+        script = bytes([op.op_codeseparator, op.op_0, op.op_if, op.op_codeseparator,
+                        op.op_endif]) + b'\x4c\x21' + key.public_byte + bytes([op.op_checksig])
+        script_code = script[1:]
+        transaction = Transaction(witness_type='segwit')
+        transaction.add_input(b'\x14' * 32, 0, locking_script=script, witness_type='segwit', value=0)
+        transaction.add_output(1000, key.address())
+        digest = transaction.signature_hash(0, SIGHASH_ALL, 'segwit', script_code=script_code, value=0)
+        signature = sign_digest(digest, key, hash_type=SIGHASH_ALL).as_der_encoded()
+        context = {'transaction': transaction, 'input_index': 0, 'witness_type': 'segwit', 'amount': 0}
+
+        self.assertTrue(Script.parse_bytes(script).evaluate(env_data=context, initial_stack=[signature]))
+        self.assertFalse(Script.parse_bytes(script).evaluate(message=digest, initial_stack=[signature]))
+
+    def test_malformed_script_code_separator_evaluation_fails(self):
+        self.assertFalse(Script.parse_bytes(b'\x4c\x02\x01', strict=False).evaluate())
 
     def test_op_if(self):
         s = Script([op.op_5, op.op_1, op.op_if, op.op_2, op.op_else, op.op_5, op.op_endif, op.op_add, op.op_1])
@@ -541,6 +865,85 @@ class TestStack(unittest.TestCase):
         s = Script([op.op_5, op.op_0, op.op_notif, op.op_2, op.op_else, op.op_5, op.op_endif, op.op_add, op.op_1])
         self.assertTrue(s.evaluate())
         self.assertEqual(decode_num(s.stack[0]), 7)
+
+    def test_stack_if_edge_cases(self):
+        multiple_else = Script([op.op_0, op.op_if, op.op_0, op.op_else, op.op_1, op.op_else,
+                                op.op_0, op.op_endif])
+        self.assertTrue(multiple_else.evaluate())
+
+        disabled_in_unselected_branch = Script([op.op_0, op.op_if, op.op_verif, op.op_endif, op.op_1])
+        self.assertFalse(disabled_in_unselected_branch.evaluate())
+        self.assertFalse(Script([op.op_verif]).evaluate())
+        self.assertFalse(Script([op.op_cat]).evaluate())
+        self.assertFalse(Script([op.op_if, op.op_endif]).evaluate())
+        self.assertFalse(Script([op.op_else, op.op_1]).evaluate())
+        self.assertFalse(Script([op.op_endif, op.op_1]).evaluate())
+        self.assertFalse(Script([op.op_1, op.op_if, op.op_endif, op.op_endif]).evaluate())
+        self.assertFalse(Script([op.op_1, op.op_if, op.op_1]).evaluate())
+        self.assertFalse(Script([op.op_1, op.op_if, op.op_1, op.op_if, op.op_endif]).evaluate())
+        self.assertTrue(Script([b'\x80', op.op_if, op.op_0, op.op_else, op.op_1, op.op_endif]).evaluate())
+
+    def test_op_ver_reserved_opcode(self):
+        self.assertFalse(Script.parse_hex('5162').evaluate())
+        self.assertFalse(Script([op.op_1, op.op_if, op.op_ver, op.op_else, op.op_1, op.op_endif]).evaluate())
+        self.assertTrue(Script.parse_hex('006362675168').evaluate())
+
+    def test_reserved_opcodes_fail_only_when_executed(self):
+        reserved_opcodes = (op.op_reserved, op.op_reserved1, op.op_reserved2, op.op_invalidopcode)
+        for opcode in reserved_opcodes:
+            with self.subTest(opcode=opcode):
+                self.assertFalse(Script.parse_hex('%02x' % opcode).evaluate())
+                self.assertFalse(Script([op.op_1, op.op_if, opcode, op.op_endif]).evaluate())
+                self.assertTrue(Script([op.op_0, op.op_if, opcode, op.op_else,
+                                        op.op_1, op.op_endif]).evaluate())
+                self.assertTrue(Script([op.op_0, op.op_if, op.op_1, op.op_if,
+                                        opcode, op.op_endif, op.op_endif, op.op_1]).evaluate())
+                self.assertTrue(Script.parse_hex('01%02x' % opcode).evaluate())
+
+    def test_disabled_arithmetic_opcodes(self):
+        for opcode in (op.op_2mul, op.op_2div, op.op_mul, op.op_div):
+            with self.subTest(opcode=opcode):
+                self.assertFalse(Script([op.op_1, op.op_2, opcode]).evaluate())
+                self.assertFalse(Script([op.op_0, op.op_if, opcode, op.op_endif, op.op_1]).evaluate())
+                self.assertFalse(Script([op.op_0, op.op_if, op.op_1, op.op_if, opcode,
+                                         op.op_endif, op.op_endif, op.op_1]).evaluate())
+                self.assertTrue(Script([bytes([opcode])]).evaluate())
+
+    def test_script_altstack(self):
+        script = Script.parse_hex('51516b')
+        self.assertTrue(script.evaluate())
+        first_stack = script.stack
+        self.assertEqual(script.stack, [])
+        self.assertEqual(script.stack.altstack, [b'\x01'])
+        self.assertTrue(script.evaluate())
+        self.assertIsNot(script.stack, first_stack)
+        self.assertEqual(script.stack, [])
+        self.assertEqual(script.stack.altstack, [b'\x01'])
+
+        empty_item = Script([b'', op.op_toaltstack, op.op_fromaltstack, op.op_0, op.op_equal])
+        self.assertTrue(empty_item.evaluate())
+
+        self.assertFalse(Script([op.op_fromaltstack]).evaluate())
+        self.assertFalse(Script([op.op_0, op.op_drop, op.op_toaltstack]).evaluate())
+        self.assertTrue(Script([op.op_0, op.op_if, op.op_fromaltstack, op.op_endif,
+                                op.op_1]).evaluate())
+        self.assertTrue(Script([op.op_0, op.op_if, op.op_toaltstack, op.op_fromaltstack,
+                                op.op_endif, op.op_1]).evaluate())
+
+    def test_script_combined_stack_limit(self):
+        exactly_1000 = Script([op.op_1] * 1000 + [op.op_toaltstack] * 1000)
+        self.assertFalse(exactly_1000.evaluate())
+        self.assertEqual(len(exactly_1000.stack) + len(exactly_1000.stack.altstack), 1000)
+        self.assertEqual(len(exactly_1000.stack.altstack), 1000)
+
+        over_1000 = Script([op.op_1] * 1000 + [op.op_toaltstack] * 500 + [op.op_dup])
+        self.assertFalse(over_1000.evaluate())
+
+    def test_script_truth_and_stack_limit(self):
+        self.assertFalse(Script([b'\x00']).evaluate())
+        self.assertFalse(Script([b'\x80']).evaluate())
+        self.assertTrue(Script([op.op_1] * 1000).evaluate())
+        self.assertFalse(Script([op.op_1] * 1001).evaluate())
 
 
 class TestScriptTypes(unittest.TestCase):
@@ -786,18 +1189,18 @@ class TestScript(unittest.TestCase, CustomAssertions):
             '52210375e00eb72e29da82b89367947f29ef34afb75e8654f6ea368e0acdfd92976b7c2103a1b26313f430c4b15bb1fdce6632'
             '07659d8cac749a0e53d70eff01874496feff2103c96d495bfdd5ba4145e3e046fee45e84a8a48ad05bd8dbb395c011a32cf9f8'
             '8053ae')
-        witnesses = varstr(bytes.fromhex(
-                        '304402200ff7be6d618235673218107f7f5ffcefeaed5b045dc01a88b7253ec8cc053ec50'
-                        '22039b2eaa510d3a5cf634377e8dfa95061d9ad81e83a334c8cb03084cee110faf301')) + \
+        witnesses = varstr(b'') + varstr(bytes.fromhex(
+            '304402200ff7be6d618235673218107f7f5ffcefeaed5b045dc01a88b7253ec8cc053ec50'
+            '22039b2eaa510d3a5cf634377e8dfa95061d9ad81e83a334c8cb03084cee110faf301')) + \
                     varstr(bytes.fromhex(
                         '3044022026312b6c39a71168113aaf7073bc904b1c77b4253e741e60de78ff16239cfe6202205cc9c4d6905a9b'
                         '3cebd970d91261896cb7ade4d198d16112651ac6833083b49e01')) + redeemscript
 
         script = witnesses + lock_script
         s = Script.parse_bytes(script)
-        self.assertEqual(s.blueprint, ['signature', 'signature', 82, 'key', 'key', 'key', 83, 174, 168, 'data-32', 135])
+        self.assertEqual(s.blueprint, [0, 'signature', 'signature', 82, 'key', 'key', 'key', 83, 174, 168, 'data-32', 135])
         self.assertEqual(s.script_types, ['unknown'])
-        self.assertEqual(str(s), "signature signature OP_2 key key key OP_3 OP_CHECKMULTISIG OP_SHA256 data-32 OP_EQUAL")
+        self.assertEqual(str(s), "OP_0 signature signature OP_2 key key key OP_3 OP_CHECKMULTISIG OP_SHA256 data-32 OP_EQUAL")
         transaction_hash = bytes.fromhex('43f0f6dfb58acc8ed05f5afc224c2f6c50523230bfcba5e5fd91d345e8a159ab')
         data = {'redeemscript': redeemscript}
         self.assertTrue(s.evaluate(message=transaction_hash, env_data=data))

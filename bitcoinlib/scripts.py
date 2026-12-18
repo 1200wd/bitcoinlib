@@ -27,6 +27,10 @@ from bitcoinlib.keys import Signature, Key
 
 _logger = logging.getLogger(__name__)
 
+SEQUENCE_LOCKTIME_DISABLE_FLAG = 1 << 31
+SEQUENCE_LOCKTIME_TYPE_FLAG = 1 << 22
+SEQUENCE_LOCKTIME_MASK = 0x0000ffff
+
 
 class ScriptError(Exception):
     """
@@ -39,6 +43,46 @@ class ScriptError(Exception):
 
     def __str__(self):
         return self.msg
+
+
+_DISABLED_OPCODES = frozenset((
+    op.op_verif, op.op_vernotif, op.op_cat, op.op_substr, op.op_left, op.op_right, op.op_invert,
+    op.op_and, op.op_or, op.op_xor, op.op_2mul, op.op_2div, op.op_mul, op.op_div, op.op_mod,
+    op.op_lshift, op.op_rshift,
+))
+
+
+def _cast_to_bool(value):
+    return any(value[:-1]) or (len(value) > 0 and value[-1] not in (0, 0x80))
+
+
+def _parse_script_commands(script):
+    commands = []
+    pc = 0
+    while pc < len(script):
+        start = pc
+        opcode = script[pc]
+        pc += 1
+        if opcode <= 75:
+            size = opcode
+            if len(script) - pc < size:
+                raise ScriptError("Malformed script, not enough data found")
+            command = script[pc:pc + size]
+            pc += size
+        elif opcode in (op.op_pushdata1, op.op_pushdata2, op.op_pushdata4):
+            size_len = {op.op_pushdata1: 1, op.op_pushdata2: 2, op.op_pushdata4: 4}[opcode]
+            if len(script) - pc < size_len:
+                raise ScriptError("Malformed script, incomplete push length")
+            size = int.from_bytes(script[pc:pc + size_len], 'little')
+            pc += size_len
+            if len(script) - pc < size:
+                raise ScriptError("Malformed script, not enough data found")
+            command = script[pc:pc + size]
+            pc += size
+        else:
+            command = opcode
+        commands.append((command, start, pc))
+    return commands
 
 
 def _get_script_types(blueprint, is_locking=None):
@@ -558,8 +602,8 @@ class Script(object):
         return self.view(blueprint=True)
 
     def __add__(self, other):
+        self._raw = self.as_bytes() + other.as_bytes()
         self.commands += other.commands
-        self._raw += other.as_bytes()
         if other.message and not self.message:
             self.message = other.message
         self.is_locking = None
@@ -677,7 +721,7 @@ class Script(object):
 
         return s_items if as_list else ' '.join(str(i) for i in s_items)
 
-    def evaluate(self, message=None, env_data=None, trace=False):
+    def evaluate(self, message=None, env_data=None, trace=False, initial_stack=None):
         """
         Evaluate script, run all commands and check if it is valid
 
@@ -698,27 +742,52 @@ class Script(object):
 
         :param message: Signed message to verify, normally a transaction hash. Leave empty to use Script.message. If supplied Script.message will be ignored.
         :type message: bytes
-        :param env_data: Dictionary with extra information needed to verify script. Such as 'redeemscript' for
+        :param env_data: Extra verification data. CHECKSEQUENCEVERIFY uses 'sequence' (input nSequence) and 'version'
+        (transaction version); CHECKLOCKTIMEVERIFY uses 'sequence' and 'locktime'; multisig uses 'redeemscript'.
+        Signature checks may use 'transaction', 'input_index', and 'witness_type' ('legacy', 'segwit', or
+        'p2sh-segwit'). SegWit v0 also requires 'amount'; zero is valid. Evaluate one script at a time and pass the
+        prior main stack with initial_stack when needed. This method is not a complete consensus verifier. CSV compares
+        relative-lock fields only and does not check transaction input maturity.
         :type env_data: dict()
         :param trace: Write trace information to stdout
         :type trace: bool
-
-        multisignature scripts and 'blockcount' for time locked scripts. Leave emtpy to use Script.data. If supplied Script.data will be ignored
+        :param initial_stack: Initial main-stack values for evaluating a single script with an existing unlocking stack.
+        :type initial_stack: list of bytes
 
         :return bool: Valid or not valid
         """
         self.message = self.message if message is None else message
         self.env_data = self.env_data if env_data is None else env_data
-        self.stack = Stack()
+        self.stack = Stack(initial_stack if initial_stack is not None else [])
+        try:
+            script_bytes = self.as_bytes()
+            commands = _parse_script_commands(script_bytes)
+        except Exception as error:
+            _logger.warning("Could not parse script for evaluation: %s" % error)
+            return False
+        code_separator_in_script = any(isinstance(command, int) and command == op.op_codeseparator
+                                       for command, _, _ in commands)
+        transaction = self.env_data.get('transaction') if self.env_data else None
+        last_separator_end = 0
 
-        commands = []
-        for c in self.commands:
-            if isinstance(c, list):
-                commands += c
-            else:
-                commands.append(c)
+        def signature_message(signature, signatures):
+            if not hasattr(signature, 'hash_type'):
+                raise ScriptError("Could not read signature hash type")
+            input_index = self.env_data.get('input_index')
+            witness_type = self.env_data.get('witness_type')
+            if type(input_index) is not int or witness_type not in ('legacy', 'segwit', 'p2sh-segwit'):
+                raise ScriptError("Transaction, input_index, and witness_type are required for signature checks")
+            script_code = script_bytes[last_separator_end:]
+            if witness_type in ('segwit', 'p2sh-segwit'):
+                if 'amount' not in self.env_data:
+                    raise ScriptError("SegWit v0 signature checks require the spent-output amount")
+                return transaction.signature_hash(input_index, signature.hash_type, witness_type,
+                                                  script_code=script_code, value=self.env_data['amount'])
+            return transaction.signature_hash(input_index, signature.hash_type, witness_type,
+                                              script_code=script_code, signatures=signatures)
+
         while len(commands):
-            command = commands.pop(0)
+            command, _, command_end = commands.pop(0)
             if trace:
                 print("----------")
                 print("Stack:")
@@ -727,14 +796,18 @@ class Script(object):
                     item += f" ({decode_num(i)})" if len(i) <= 3 else ""
                     print(f"- {item}")
                 if isinstance(command, int):
-                    cmd = opcodenames[command]
+                    cmd = opcodenames.get(command, 'unknown-op-%s' % command)
                 else:
                     cmd = command.hex()
                     if len(command) < 4:
                         cmd += f" ({decode_num(command)})"
                 print(f"Command: {cmd}\n")
             if isinstance(command, int):
-                if command == op.op_0:  # OP_0
+                if command in _DISABLED_OPCODES:
+                    return False
+                if command == op.op_codeseparator:
+                    last_separator_end = command_end
+                elif command == op.op_0:  # OP_0
                     self.stack.append(encode_num(0))
                 elif command == op.op_1negate:  # OP_1NEGATE
                     self.stack.append(encode_num(-1))
@@ -743,8 +816,15 @@ class Script(object):
                 elif command == op.op_if or command == op.op_notif:
                     method = opcodenames[command].lower()
                     method = getattr(self.stack, method)
-                    if not method(commands):
+                    try:
+                        res = method(commands)
+                    except Exception as e:
+                        _logger.warning("Stack evaluate error: %s" % e)
                         return False
+                    if not res:
+                        return False
+                elif command in (op.op_else, op.op_endif):
+                    return False
                 else:
                     method_name = opcodenames[command].lower()
                     if method_name not in dir(self.stack):
@@ -752,19 +832,29 @@ class Script(object):
                     try:
                         method = getattr(self.stack, method_name)
                         if method_name == 'op_checksig' or method_name == 'op_checksigverify':
-                            res = method(self.message)
+                            if code_separator_in_script and transaction is None:
+                                return False
+                            res = method(signature_message if transaction is not None else self.message)
                         elif method_name == 'op_checkmultisig':
-                            method(self.message, self.env_data)
+                            if code_separator_in_script and transaction is None:
+                                return False
+                            if not method(signature_message if transaction is not None else self.message,
+                                          self.env_data):
+                                return False
                             res = self.stack.op_verify()
                             self.stack.append(self.env_data['redeemscript'])
                         elif method_name == 'op_checkmultisigverify':
-                            res = method(self.message, self.env_data)
+                            if code_separator_in_script and transaction is None:
+                                return False
+                            res = method(signature_message if transaction is not None else self.message,
+                                         self.env_data)
                             self.stack.append(self.env_data['redeemscript'])
                         elif method_name == 'op_checklocktimeverify':
                             res = self.stack.op_checklocktimeverify(
                                 self.env_data['sequence'], self.env_data.get('locktime'))
                         elif method_name == 'op_checksequenceverify':
-                            res = self.stack.op_checksequenceverify(self.env_data['sequence'], self.env_data['version'])
+                            res = self.stack.op_checksequenceverify(
+                                self.env_data.get('sequence'), self.env_data.get('version'))
                         else:
                             res = method()
                         if res is False:
@@ -774,13 +864,12 @@ class Script(object):
                         return False
             else:
                 self.stack.append(command)
+            if len(self.stack) + len(self.stack.altstack) > 1000:
+                return False
 
         if len(self.stack) == 0:
             return False
-        if self.stack.pop() == b'':
-            return False
-
-        return True
+        return _cast_to_bool(self.stack.pop())
 
 
 class Stack(list):
@@ -790,6 +879,10 @@ class Stack(list):
 
     For documentation of the op-methods you could check https://en.bitcoin.it/wiki/Script
     """
+
+    def __init__(self, iterable=()):
+        super().__init__(iterable)
+        self.altstack = []
 
     @classmethod
     def from_ints(cls, list_ints):
@@ -842,55 +935,83 @@ class Stack(list):
                 return False
         return True
 
-    # def op_ver()  # unused
+    def op_ver(self):
+        """Fail for the reserved OP_VER opcode in legacy and witness v0 scripts."""
+        return False
+
+    def op_reserved(self):
+        return False
+
+    def op_reserved1(self):
+        return False
+
+    def op_reserved2(self):
+        return False
+
+    def op_invalidopcode(self):
+        return False
 
     def op_if(self, commands):
-        true_items = []
-        false_items = []
-        current_array = true_items
+        if not self:
+            return False
+        condition = _cast_to_bool(self.pop())
+        branches = [(True, [])]
         found = False
         num_endifs_needed = 1
         while len(commands) > 0:
             item = commands.pop(0)
-            if item in (99, 100):
-                # nested if, we have to go another endif
+            command = item[0] if isinstance(item, tuple) and len(item) == 3 else item
+            if isinstance(command, int) and command in _DISABLED_OPCODES:
+                return False
+            if command in (op.op_if, op.op_notif):
                 num_endifs_needed += 1
-                current_array.append(item)
-            elif num_endifs_needed == 1 and item == 103:
-                current_array = false_items
-            elif item == 104:
+                branches[-1][1].append(item)
+            elif command == op.op_else:
+                if num_endifs_needed == 1:
+                    branches.append((not branches[-1][0], []))
+                else:
+                    branches[-1][1].append(item)
+            elif command == op.op_endif:
                 if num_endifs_needed == 1:
                     found = True
                     break
                 else:
                     num_endifs_needed -= 1
-                    current_array.append(item)
+                    branches[-1][1].append(item)
             else:
-                current_array.append(item)
+                branches[-1][1].append(item)
         if not found:
             return False
-        element = self.pop()
-        if decode_num(element) == 0:
-            commands[:0] = false_items
-        else:
-            commands[:0] = true_items
+        selected_commands = []
+        for branch_condition, branch_commands in branches:
+            if branch_condition == condition:
+                selected_commands.extend(branch_commands)
+        commands[:0] = selected_commands
         return True
 
     def op_notif(self, commands):
-        element = self.pop()
-        if decode_num(element) == 0:
-            self.append(b'\1')
-        else:
-            self.append(b'\0')
+        if not self:
+            return False
+        self.append(b'' if _cast_to_bool(self.pop()) else b'\1')
         return self.op_if(commands)
 
     def op_nop(self):
         return True
 
-    def op_verify(self):
-        if self.pop() == b'':
+    def op_toaltstack(self):
+        if not self:
             return False
+        self.altstack.append(self.pop())
         return True
+
+    def op_fromaltstack(self):
+        if not self.altstack:
+            return False
+        self.append(self.altstack.pop())
+        return True
+
+    def op_verify(self):
+        return _cast_to_bool(self.pop())
 
     @staticmethod
     def op_return():
@@ -932,7 +1053,7 @@ class Stack(list):
     def op_ifdup(self):
         if not len(self):
             raise ValueError("Stack op_ifdup method requires minimum of 1 stack item")
-        if self[-1] != b'':
+        if _cast_to_bool(self[-1]):
             self.append(self[-1])
         return True
 
@@ -961,6 +1082,8 @@ class Stack(list):
         return True
 
     def op_pick(self):
+        if not self.is_arithmetic():
+            return False
         n = self.pop_as_number()
         if n < 0:
             return False
@@ -968,6 +1091,8 @@ class Stack(list):
         return True
 
     def op_roll(self):
+        if not self.is_arithmetic():
+            return False
         n = self.pop_as_number()
         if n < 0:
             return False
@@ -1027,16 +1152,32 @@ class Stack(list):
         self.append(encode_num(abs(self.pop_as_number())))
         return True
 
+    def op_2mul(self):
+        """Double a Script number; this opcode remains disabled in Script evaluation."""
+        if not self.is_arithmetic():
+            return False
+        self.append(encode_num(self.pop_as_number() * 2))
+        return True
+
+    def op_2div(self):
+        """Halve a Script number toward zero; this opcode remains disabled in Script evaluation."""
+        if not self.is_arithmetic():
+            return False
+        value = self.pop_as_number()
+        result = abs(value) // 2
+        self.append(encode_num(-result if value < 0 else result))
+        return True
+
     def op_not(self):
         if not self.is_arithmetic():
             return False
-        self.append(b'\1' if self.pop() == b'' else b'')
+        self.append(b'' if _cast_to_bool(self.pop()) else b'\1')
         return True
 
     def op_0notequal(self):
         if not self.is_arithmetic():
             return False
-        self.append(b'' if self.pop() == b'' else b'\1')
+        self.append(b'\1' if _cast_to_bool(self.pop()) else b'')
         return True
 
     def op_add(self):
@@ -1061,12 +1202,34 @@ class Stack(list):
         self.append(encode_num(a - b))
         return True
 
+    def op_mul(self):
+        """Multiply Script numbers; this opcode remains disabled in Script evaluation."""
+        if not self.is_arithmetic(2):
+            return False
+        b = self.pop_as_number()
+        a = self.pop_as_number()
+        self.append(encode_num(a * b))
+        return True
+
+    def op_div(self):
+        """Divide Script numbers toward zero; this opcode remains disabled in Script evaluation."""
+        if not self.is_arithmetic(2):
+            return False
+        b = decode_num(self[-1])
+        if b == 0:
+            return False
+        b = self.pop_as_number()
+        a = self.pop_as_number()
+        result = abs(a) // abs(b)
+        self.append(encode_num(-result if (a < 0) != (b < 0) else result))
+        return True
+
     def op_booland(self):
         if not self.is_arithmetic(2):
             return False
         a = self.pop()
         b = self.pop()
-        if a != b'' and b != b'':
+        if _cast_to_bool(a) and _cast_to_bool(b):
             self.append(b'\1')
         else:
             self.append(b'')
@@ -1077,7 +1240,7 @@ class Stack(list):
             return False
         a = self.pop()
         b = self.pop()
-        if a != b'' or b != b'':
+        if _cast_to_bool(a) or _cast_to_bool(b):
             self.append(b'\1')
         else:
             self.append(b'')
@@ -1086,20 +1249,21 @@ class Stack(list):
     def op_numequal(self):
         if not self.is_arithmetic(2):
             return False
-        if self.pop() == self.pop():
+        if self.pop_as_number() == self.pop_as_number():
             self.append(b'\1')
         else:
             self.append(b'')
         return True
 
     def op_numequalverify(self):
-        self.op_numequal()
+        if not self.op_numequal():
+            return False
         return self.op_verify()
 
     def op_numnotequal(self):
         if not self.is_arithmetic(2):
             return False
-        if self.pop() != self.pop():
+        if self.pop_as_number() != self.pop_as_number():
             self.append(b'\1')
         else:
             self.append(b'')
@@ -1206,9 +1370,10 @@ class Stack(list):
 
     def op_checksig(self, message, _=None):
         public_key = self.pop()
-        signature = self.pop()
-        signature = Signature.parse_bytes(signature, public_key=public_key)
-        if signature.verify(message, public_key):
+        signature_bytes = self.pop()
+        signature = Signature.parse_bytes(signature_bytes, public_key=public_key)
+        signature_message = message(signature, [signature_bytes]) if callable(message) else message
+        if signature.verify(signature_message, public_key):
             self.append(b'\1')
         else:
             self.append(b'')
@@ -1218,26 +1383,43 @@ class Stack(list):
         return self.op_checksig(message, None) and self.op_verify()
 
     def op_checkmultisig(self, message, data=None):
-        n = decode_num(self.pop())
-        pubkeys = []
-        for _ in range(n):
-            pubkeys.append(self.pop())
-        m = decode_num(self.pop())
-        signatures = []
-        for _ in range(m):
-            signatures.append(self.pop())
-        if len(self):
-            # OP_CHECKMULTISIG bug
-            self.pop()
-        sigcount = 0
-        for pubkey in pubkeys:
-            s = Signature.parse_bytes(signatures[sigcount])
-            if s.verify(message, pubkey):
-                sigcount += 1
-                if sigcount >= len(signatures):
-                    break
+        if not self or len(self[-1]) > 4:
+            return False
+        n = decode_num(self[-1])
+        if n < 0 or n > 20 or len(self) < n + 2:
+            return False
+        m_index = len(self) - n - 2
+        if len(self[m_index]) > 4:
+            return False
+        m = decode_num(self[m_index])
+        if m < 0 or m > n:
+            return False
+        required_items = m + n + 3  # Includes the historical CHECKMULTISIG dummy item
+        if len(self) < required_items:
+            return False
 
-        if sigcount == len(signatures):
+        start = len(self) - required_items
+        signatures = self[start + 1:start + 1 + m]
+        pubkeys_start = start + m + 2
+        pubkeys = self[pubkeys_start:pubkeys_start + n]
+        del self[start:]
+
+        signature_index = 0
+        for key_index, pubkey in enumerate(pubkeys):
+            if signature_index == m:
+                break
+            try:
+                signature_bytes = signatures[signature_index]
+                signature = Signature.parse_bytes(signature_bytes)
+                signature_message = message(signature, signatures) if callable(message) else message
+                if signature.verify(signature_message, pubkey):
+                    signature_index += 1
+            except Exception:
+                break
+            if m - signature_index > n - key_index - 1:
+                break
+
+        if signature_index == m:
             self.append(b'\1')
         else:
             self.append(b'')
@@ -1256,52 +1438,64 @@ class Stack(list):
         CLTV is an absolute timelock and is added to an output locking script. It locks an output until a certain
         time or block.
 
-        :param sequence: Sequence value from the transaction. Must be 0xffffffff to be valid
+        :param sequence: Sequence value from the transaction; it must not be 0xffffffff
         :type sequence: int
         :param tx_locktime: The nLocktime value from the transaction in blocks or as Median Time Past timestamp
         :type tx_locktime: int
 
         :return bool:
         """
-        # TODO: Check, add to Script/Transaction and add unittests
-        if not tx_locktime:
-            return False
-        if sequence == 0xffffffff:
+        if not self or len(self[-1]) > 5 or tx_locktime is None or sequence == 0xffffffff:
             return False
         locktime = decode_num(self[-1])
         if locktime < 0:
             return False
-        if locktime < 50000000 < tx_locktime or locktime > 50000000 > tx_locktime:
+        if (locktime < 500000000) != (tx_locktime < 500000000):
             return False
         if tx_locktime < locktime:
             return False
         return True
 
-    def op_checksequenceverify(self, sequence, version):
+    def op_checksequenceverify(self, sequence=None, version=None):
         """
         Implements CHECKSEQUENCEVERIFY opcode (CSV) as defined in BIP112
 
         CSV is a relative timelock and is added to an output locking script. It locks an output for a certain number
         of blocks or time.
 
-        :param sequence: Sequence value from the transaction
+        The operand remains on the stack. A negative or greater-than-five-byte operand fails. An operand with the
+        disable flag set acts as a NOP and does not require transaction context. Otherwise, the transaction version
+        and input sequence must be supplied; BIP 68's maturity check is performed separately.
+
+        :param sequence: Input sequence value from the transaction
         :type sequence: int
-        :param version: Transaction verion. Must be 2 or higher
+        :param version: Signed or unsigned 32-bit transaction version; interpreted as unsigned for the version check
         :type version: int
 
         :return bool:
         """
-        # TODO: Implement
-        # if sequence == 0xffffffff:
-        #     return False
-        # locktime = decode_num(self[-1])
-        # if locktime < 0:
-        #     return False
-        # if locktime != 0xffffffff:
-        #     if version < 2:
-        #         return False
-        # return True
-        return NotImplementedError
+        if not self or len(self[-1]) > 5:
+            return False
+
+        locktime = decode_num(self[-1])
+        if locktime < 0:
+            return False
+        if locktime & SEQUENCE_LOCKTIME_DISABLE_FLAG:
+            return True
+
+        if type(sequence) is not int or not 0 <= sequence <= 0xffffffff:
+            return False
+        if type(version) is not int or not -(1 << 31) <= version <= 0xffffffff:
+            return False
+        if (version & 0xffffffff) < 2 or sequence & SEQUENCE_LOCKTIME_DISABLE_FLAG:
+            return False
+
+        mask = SEQUENCE_LOCKTIME_TYPE_FLAG | SEQUENCE_LOCKTIME_MASK
+        locktime_masked = locktime & mask
+        sequence_masked = sequence & mask
+        if (locktime_masked & SEQUENCE_LOCKTIME_TYPE_FLAG) != (sequence_masked & SEQUENCE_LOCKTIME_TYPE_FLAG):
+            return False
+        return (locktime_masked & SEQUENCE_LOCKTIME_MASK) <= (sequence_masked & SEQUENCE_LOCKTIME_MASK)
 
     def op_nop4(self):
         return True
