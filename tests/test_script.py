@@ -624,6 +624,11 @@ class TestStack(unittest.TestCase):
         self.assertFalse(Script([op.op_verif]).evaluate())
         self.assertFalse(Script([op.op_cat]).evaluate())
         self.assertFalse(Script([op.op_if, op.op_endif]).evaluate())
+        self.assertFalse(Script([op.op_else, op.op_1]).evaluate())
+        self.assertFalse(Script([op.op_endif, op.op_1]).evaluate())
+        self.assertFalse(Script([op.op_1, op.op_if, op.op_endif, op.op_endif]).evaluate())
+        self.assertFalse(Script([op.op_1, op.op_if, op.op_1]).evaluate())
+        self.assertFalse(Script([op.op_1, op.op_if, op.op_1, op.op_if, op.op_endif]).evaluate())
         self.assertTrue(Script([b'\x80', op.op_if, op.op_0, op.op_else, op.op_1, op.op_endif]).evaluate())
 
     def test_script_truth_and_stack_limit(self):

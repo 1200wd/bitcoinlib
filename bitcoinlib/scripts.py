@@ -763,6 +763,8 @@ class Script(object):
                         return False
                     if not res:
                         return False
+                elif command in (op.op_else, op.op_endif):
+                    return False
                 else:
                     method_name = opcodenames[command].lower()
                     if method_name not in dir(self.stack):
