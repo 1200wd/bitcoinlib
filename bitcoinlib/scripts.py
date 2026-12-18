@@ -1291,22 +1291,19 @@ class Stack(list):
         CLTV is an absolute timelock and is added to an output locking script. It locks an output until a certain
         time or block.
 
-        :param sequence: Sequence value from the transaction. Must be 0xffffffff to be valid
+        :param sequence: Sequence value from the transaction; it must not be 0xffffffff
         :type sequence: int
         :param tx_locktime: The nLocktime value from the transaction in blocks or as Median Time Past timestamp
         :type tx_locktime: int
 
         :return bool:
         """
-        # TODO: Check, add to Script/Transaction and add unittests
-        if not tx_locktime:
-            return False
-        if sequence == 0xffffffff:
+        if not self or len(self[-1]) > 5 or tx_locktime is None or sequence == 0xffffffff:
             return False
         locktime = decode_num(self[-1])
         if locktime < 0:
             return False
-        if locktime < 50000000 < tx_locktime or locktime > 50000000 > tx_locktime:
+        if (locktime < 500000000) != (tx_locktime < 500000000):
             return False
         if tx_locktime < locktime:
             return False

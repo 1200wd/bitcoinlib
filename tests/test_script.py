@@ -581,6 +581,19 @@ class TestStack(unittest.TestCase):
         st = Stack([encode_num(cur_timestamp+100)])
         self.assertFalse(st.op_checklocktimeverify(sequence=0xfffffffe, tx_locktime=cur_timestamp))
 
+        self.assertTrue(Stack([b'']).op_checklocktimeverify(sequence=1, tx_locktime=0))
+        self.assertFalse(Stack([encode_num(100000000)]).op_checklocktimeverify(
+            sequence=1, tx_locktime=500000000))
+        self.assertFalse(Stack([encode_num(499999999)]).op_checklocktimeverify(
+            sequence=1, tx_locktime=500000000))
+        self.assertTrue(Stack([encode_num(500000000)]).op_checklocktimeverify(
+            sequence=1, tx_locktime=500000000))
+        self.assertTrue(Stack([encode_num(2 ** 32)]).op_checklocktimeverify(
+            sequence=1, tx_locktime=2 ** 32))
+        self.assertFalse(Stack([encode_num(2 ** 40)]).op_checklocktimeverify(
+            sequence=1, tx_locktime=2 ** 40))
+        self.assertFalse(Stack([b'']).op_checklocktimeverify(sequence=1, tx_locktime=None))
+
     # TODO: Add
     # def test_op_checksequenceverify(self):
 
