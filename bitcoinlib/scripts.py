@@ -1046,14 +1046,14 @@ class Stack(list):
         return True
 
     def op_not(self):
-        if not self:
-            raise IndexError("Not enough items in list to run operation. Items 0, expected 1")
+        if not self.is_arithmetic():
+            return False
         self.append(b'' if _cast_to_bool(self.pop()) else b'\1')
         return True
 
     def op_0notequal(self):
-        if not self:
-            raise IndexError("Not enough items in list to run operation. Items 0, expected 1")
+        if not self.is_arithmetic():
+            return False
         self.append(b'\1' if _cast_to_bool(self.pop()) else b'')
         return True
 
@@ -1080,8 +1080,8 @@ class Stack(list):
         return True
 
     def op_booland(self):
-        if len(self) < 2:
-            raise IndexError("Not enough items in list to run operation. Items %d, expected 2" % len(self))
+        if not self.is_arithmetic(2):
+            return False
         a = self.pop()
         b = self.pop()
         if _cast_to_bool(a) and _cast_to_bool(b):
@@ -1091,8 +1091,8 @@ class Stack(list):
         return True
 
     def op_boolor(self):
-        if len(self) < 2:
-            raise IndexError("Not enough items in list to run operation. Items %d, expected 2" % len(self))
+        if not self.is_arithmetic(2):
+            return False
         a = self.pop()
         b = self.pop()
         if _cast_to_bool(a) or _cast_to_bool(b):
