@@ -1089,7 +1089,7 @@ class Stack(list):
             self.append(b'')
         return True
 
-    def op_numlessthan(self):
+    def op_lessthan(self):
         if not self.is_arithmetic(2):
             return False
         b = self.pop_as_number()
@@ -1100,7 +1100,7 @@ class Stack(list):
             self.append(b'')
         return True
 
-    def op_numgreaterthan(self):
+    def op_greaterthan(self):
         if not self.is_arithmetic(2):
             return False
         b = self.pop_as_number()
@@ -1111,7 +1111,7 @@ class Stack(list):
             self.append(b'')
         return True
 
-    def op_numlessthanorequal(self):
+    def op_lessthanorequal(self):
         if not self.is_arithmetic(2):
             return False
         b = self.pop_as_number()
@@ -1122,7 +1122,7 @@ class Stack(list):
             self.append(b'')
         return True
 
-    def op_numgreaterthanorequal(self):
+    def op_greaterthanorequal(self):
         if not self.is_arithmetic(2):
             return False
         b = self.pop_as_number()
@@ -1133,10 +1133,10 @@ class Stack(list):
             self.append(b'')
         return True
 
-    op_lessthan = op_numlessthan
-    op_greaterthan = op_numgreaterthan
-    op_lessthanorequal = op_numlessthanorequal
-    op_greaterthanorequal = op_numgreaterthanorequal
+    op_numlessthan = op_lessthan
+    op_numgreaterthan = op_greaterthan
+    op_numlessthanorequal = op_lessthanorequal
+    op_numgreaterthanorequal = op_greaterthanorequal
 
     def op_min(self):
         if not self.is_arithmetic(2):

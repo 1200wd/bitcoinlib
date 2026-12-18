@@ -300,45 +300,76 @@ class TestStack(unittest.TestCase):
         self.assertRaisesRegex(IndexError, 'Not enough items in list to run operation. Items 0, expected 2',
                                Stack([]).op_numnotequal)
 
-    def test_stack_op_numlessthan(self):
+    def test_stack_op_lessthan(self):
         st = Stack([b'\1', b'\2'])
-        self.assertTrue(st.op_numlessthan())
+        self.assertTrue(st.op_lessthan())
         self.assertEqual(st[-1], b'\1')
         st = Stack([b'\x02', b'\x82'])
-        self.assertTrue(st.op_numlessthan())
+        self.assertTrue(st.op_lessthan())
         self.assertEqual(st[-1], b'')
         self.assertRaisesRegex(IndexError, 'Not enough items in list to run operation. Items 1, expected 2',
-                               Stack([b'\1']).op_numlessthan)
+                               Stack([b'\1']).op_lessthan)
 
-    def test_stack_op_numgreaterthan(self):
+    def test_stack_op_greaterthan(self):
         st = Stack([b'\3', b'\2'])
-        self.assertTrue(st.op_numgreaterthan())
+        self.assertTrue(st.op_greaterthan())
         self.assertEqual(st[-1], b'\1')
         st = Stack([b'\x81', b'\x04'])
-        self.assertTrue(st.op_numgreaterthan())
+        self.assertTrue(st.op_greaterthan())
         self.assertEqual(st[-1], b'')
         self.assertRaisesRegex(IndexError, 'Not enough items in list to run operation. Items 1, expected 2',
-                               Stack([b'\1']).op_numgreaterthan)
+                               Stack([b'\1']).op_greaterthan)
 
-    def test_stack_op_numlessthanorequal(self):
+    def test_stack_op_lessthanorequal(self):
         st = Stack([b'\2', b'\2'])
-        self.assertTrue(st.op_numlessthanorequal())
+        self.assertTrue(st.op_lessthanorequal())
         self.assertEqual(st[-1], b'\1')
         st = Stack([b'\x02', b'\x82'])
-        self.assertTrue(st.op_numlessthanorequal())
+        self.assertTrue(st.op_lessthanorequal())
         self.assertEqual(st[-1], b'')
         self.assertRaisesRegex(IndexError, 'Not enough items in list to run operation. Items 1, expected 2',
-                               Stack([b'\1']).op_numlessthanorequal)
+                               Stack([b'\1']).op_lessthanorequal)
 
-    def test_stack_op_numgreaterthanorequal(self):
+    def test_stack_op_greaterthanorequal(self):
         st = Stack([b'\3', b'\3'])
-        self.assertTrue(st.op_numgreaterthanorequal())
+        self.assertTrue(st.op_greaterthanorequal())
         self.assertEqual(st[-1], b'\1')
         st = Stack([b'\x81', b'\x04'])
-        self.assertTrue(st.op_numgreaterthanorequal())
+        self.assertTrue(st.op_greaterthanorequal())
         self.assertEqual(st[-1], b'')
         self.assertRaisesRegex(IndexError, 'Not enough items in list to run operation. Items 1, expected 2',
-                               Stack([b'\1']).op_numgreaterthanorequal)
+                               Stack([b'\1']).op_greaterthanorequal)
+
+    def test_stack_comparison_legacy_aliases(self):
+        aliases = {
+            'op_numlessthan': 'op_lessthan',
+            'op_numgreaterthan': 'op_greaterthan',
+            'op_numlessthanorequal': 'op_lessthanorequal',
+            'op_numgreaterthanorequal': 'op_greaterthanorequal',
+        }
+        for alias, method in aliases.items():
+            with self.subTest(alias=alias):
+                self.assertIs(getattr(Stack, alias), getattr(Stack, method))
+                self.assertRaisesRegex(
+                    IndexError, 'Not enough items in list to run operation. Items 1, expected 2',
+                    getattr(Stack([b'\1']), alias)
+                )
+
+    def test_stack_comparison_opcode_dispatch(self):
+        cases = [
+            (op.op_lessthan, 1, 2, True),
+            (op.op_lessthan, 2, 1, False),
+            (op.op_greaterthan, 2, 1, True),
+            (op.op_greaterthan, 1, 2, False),
+            (op.op_lessthanorequal, 2, 2, True),
+            (op.op_lessthanorequal, 3, 2, False),
+            (op.op_greaterthanorequal, 2, 2, True),
+            (op.op_greaterthanorequal, 1, 2, False),
+        ]
+        for opcode, left, right, expected in cases:
+            with self.subTest(opcode=opcode, left=left, right=right):
+                script = Script([op.op_1 + left - 1, op.op_1 + right - 1, opcode])
+                self.assertEqual(script.evaluate(), expected)
 
     def test_stack_op_min(self):
         st = Stack([b'\1', b'\2'])
