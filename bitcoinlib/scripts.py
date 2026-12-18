@@ -793,6 +793,8 @@ class Script(object):
                         return False
             else:
                 self.stack.append(command)
+            if len(self.stack) > 1000:
+                return False
 
         if len(self.stack) == 0:
             return False
