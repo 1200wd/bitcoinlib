@@ -924,7 +924,9 @@ class Stack(list):
         return True
 
     def op_2swap(self):
-        self[-2:-2] = [self.pop(), self.pop()]
+        if len(self) < 4:
+            raise IndexError("Stack op_2swap method requires minimum of 4 stack items")
+        self.extend([self.pop(-4), self.pop(-3)])
         return True
 
     def op_ifdup(self):
@@ -959,11 +961,17 @@ class Stack(list):
         return True
 
     def op_pick(self):
-        self.append(self[-self.pop_as_number()])
+        n = self.pop_as_number()
+        if n < 0:
+            return False
+        self.append(self[-n - 1])
         return True
 
     def op_roll(self):
-        self.append(self.pop(-self.pop_as_number()))
+        n = self.pop_as_number()
+        if n < 0:
+            return False
+        self.append(self.pop(-n - 1))
         return True
 
     def op_rot(self):
@@ -975,7 +983,9 @@ class Stack(list):
         return True
 
     def op_tuck(self):
-        self.append(self[-2])
+        if len(self) < 2:
+            raise IndexError("Stack op_tuck method requires minimum of 2 stack items")
+        self.insert(-2, self[-1])
         return True
 
     def op_size(self):
