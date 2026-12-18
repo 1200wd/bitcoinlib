@@ -224,6 +224,45 @@ class TestStack(unittest.TestCase):
         self.assertRaisesRegex(IndexError, 'Not enough items in list to run operation. Items 0, expected 1',
                                Stack([]).op_abs)
 
+    def test_stack_op_2mul(self):
+        for value in (3, -3, 0):
+            with self.subTest(value=value):
+                st = Stack.from_ints([value])
+                self.assertTrue(st.op_2mul())
+                self.assertEqual(st, [encode_num(value * 2)])
+
+        st = Stack([b'\x01\x00'])
+        self.assertTrue(st.op_2mul())
+        self.assertEqual(st, [encode_num(2)])
+
+        st = Stack.from_ints([2 ** 31 - 1])
+        self.assertTrue(st.op_2mul())
+        self.assertEqual(st, [encode_num((2 ** 31 - 1) * 2)])
+        self.assertGreater(len(st[0]), 4)
+
+        st = Stack([b'\x01\x00\x00\x00\x00'])
+        self.assertFalse(st.op_2mul())
+        self.assertEqual(st, [b'\x01\x00\x00\x00\x00'])
+        self.assertRaisesRegex(IndexError, 'Not enough items in list to run operation. Items 0, expected 1',
+                               Stack([]).op_2mul)
+
+    def test_stack_op_2div(self):
+        for value, expected in ((7, 3), (-7, -3), (3, 1), (-3, -1), (1, 0), (-1, 0), (0, 0)):
+            with self.subTest(value=value):
+                st = Stack.from_ints([value])
+                self.assertTrue(st.op_2div())
+                self.assertEqual(st, [encode_num(expected)])
+
+        st = Stack([b'\x03\x00'])
+        self.assertTrue(st.op_2div())
+        self.assertEqual(st, [encode_num(1)])
+
+        st = Stack([b'\x01\x00\x00\x00\x00'])
+        self.assertFalse(st.op_2div())
+        self.assertEqual(st, [b'\x01\x00\x00\x00\x00'])
+        self.assertRaisesRegex(IndexError, 'Not enough items in list to run operation. Items 0, expected 1',
+                               Stack([]).op_2div)
+
     def test_stack_op_not(self):
         st = Stack([b''])
         self.assertTrue(st.op_not())
@@ -282,6 +321,51 @@ class TestStack(unittest.TestCase):
         self.assertEqual(decode_num(st[0]), 5 - 2)
         self.assertRaisesRegex(IndexError, "Not enough items in list to run operation. Items 1, expected 2",
                                st.op_sub)
+
+    def test_stack_op_mul(self):
+        for values, expected in (((5, -2), -10), ((-5, -2), 10), ((0, 5), 0)):
+            with self.subTest(values=values):
+                st = Stack.from_ints(values)
+                self.assertTrue(st.op_mul())
+                self.assertEqual(st, [encode_num(expected)])
+
+        st = Stack([b'\x03\x00', b'\x02'])
+        self.assertTrue(st.op_mul())
+        self.assertEqual(st, [encode_num(6)])
+
+        st = Stack.from_ints([2 ** 31 - 1, 2 ** 31 - 1])
+        self.assertTrue(st.op_mul())
+        self.assertEqual(st, [encode_num((2 ** 31 - 1) ** 2)])
+        self.assertGreater(len(st[0]), 4)
+
+        st = Stack([b'\x01', b'\x00\x00\x00\x00\x00'])
+        self.assertFalse(st.op_mul())
+        self.assertEqual(st, [b'\x01', b'\x00\x00\x00\x00\x00'])
+        self.assertRaisesRegex(IndexError, 'Not enough items in list to run operation. Items 1, expected 2',
+                               Stack([b'\x01']).op_mul)
+
+    def test_stack_op_div(self):
+        for values, expected in (((7, 3), 2), ((-7, 3), -2), ((7, -3), -2), ((-7, -3), 2), ((1, 2), 0)):
+            with self.subTest(values=values):
+                st = Stack.from_ints(values)
+                self.assertTrue(st.op_div())
+                self.assertEqual(st, [encode_num(expected)])
+
+        st = Stack([b'\x07\x00', b'\x03'])
+        self.assertTrue(st.op_div())
+        self.assertEqual(st, [encode_num(2)])
+
+        for zero in (b'', b'\x00', b'\x00\x00', b'\x80', b'\x00\x80'):
+            with self.subTest(zero=zero.hex()):
+                st = Stack([b'\x07', zero])
+                self.assertFalse(st.op_div())
+                self.assertEqual(st, [b'\x07', zero])
+
+        st = Stack([b'\x01', b'\x00\x00\x00\x00\x00'])
+        self.assertFalse(st.op_div())
+        self.assertEqual(st, [b'\x01', b'\x00\x00\x00\x00\x00'])
+        self.assertRaisesRegex(IndexError, 'Not enough items in list to run operation. Items 1, expected 2',
+                               Stack([b'\x01']).op_div)
 
     def test_stack_op_booland(self):
         st = Stack([b'', b''])
@@ -630,6 +714,15 @@ class TestStack(unittest.TestCase):
         self.assertFalse(Script([op.op_1, op.op_if, op.op_1]).evaluate())
         self.assertFalse(Script([op.op_1, op.op_if, op.op_1, op.op_if, op.op_endif]).evaluate())
         self.assertTrue(Script([b'\x80', op.op_if, op.op_0, op.op_else, op.op_1, op.op_endif]).evaluate())
+
+    def test_disabled_arithmetic_opcodes(self):
+        for opcode in (op.op_2mul, op.op_2div, op.op_mul, op.op_div):
+            with self.subTest(opcode=opcode):
+                self.assertFalse(Script([op.op_1, op.op_2, opcode]).evaluate())
+                self.assertFalse(Script([op.op_0, op.op_if, opcode, op.op_endif, op.op_1]).evaluate())
+                self.assertFalse(Script([op.op_0, op.op_if, op.op_1, op.op_if, opcode,
+                                         op.op_endif, op.op_endif, op.op_1]).evaluate())
+                self.assertTrue(Script([bytes([opcode])]).evaluate())
 
     def test_script_truth_and_stack_limit(self):
         self.assertFalse(Script([b'\x00']).evaluate())

@@ -1052,6 +1052,22 @@ class Stack(list):
         self.append(encode_num(abs(self.pop_as_number())))
         return True
 
+    def op_2mul(self):
+        """Double a Script number; this opcode remains disabled in Script evaluation."""
+        if not self.is_arithmetic():
+            return False
+        self.append(encode_num(self.pop_as_number() * 2))
+        return True
+
+    def op_2div(self):
+        """Halve a Script number toward zero; this opcode remains disabled in Script evaluation."""
+        if not self.is_arithmetic():
+            return False
+        value = self.pop_as_number()
+        result = abs(value) // 2
+        self.append(encode_num(-result if value < 0 else result))
+        return True
+
     def op_not(self):
         if not self.is_arithmetic():
             return False
@@ -1084,6 +1100,28 @@ class Stack(list):
         b = self.pop_as_number()
         a = self.pop_as_number()
         self.append(encode_num(a - b))
+        return True
+
+    def op_mul(self):
+        """Multiply Script numbers; this opcode remains disabled in Script evaluation."""
+        if not self.is_arithmetic(2):
+            return False
+        b = self.pop_as_number()
+        a = self.pop_as_number()
+        self.append(encode_num(a * b))
+        return True
+
+    def op_div(self):
+        """Divide Script numbers toward zero; this opcode remains disabled in Script evaluation."""
+        if not self.is_arithmetic(2):
+            return False
+        b = decode_num(self[-1])
+        if b == 0:
+            return False
+        b = self.pop_as_number()
+        a = self.pop_as_number()
+        result = abs(a) // abs(b)
+        self.append(encode_num(-result if (a < 0) != (b < 0) else result))
         return True
 
     def op_booland(self):
