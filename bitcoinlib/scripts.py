@@ -27,6 +27,10 @@ from bitcoinlib.keys import Signature, Key
 
 _logger = logging.getLogger(__name__)
 
+SEQUENCE_LOCKTIME_DISABLE_FLAG = 1 << 31
+SEQUENCE_LOCKTIME_TYPE_FLAG = 1 << 22
+SEQUENCE_LOCKTIME_MASK = 0x0000ffff
+
 
 class ScriptError(Exception):
     """
@@ -709,7 +713,9 @@ class Script(object):
 
         :param message: Signed message to verify, normally a transaction hash. Leave empty to use Script.message. If supplied Script.message will be ignored.
         :type message: bytes
-        :param env_data: Dictionary with extra information needed to verify script. Such as 'redeemscript' for
+        :param env_data: Extra verification data. CHECKSEQUENCEVERIFY uses 'sequence' (input nSequence) and 'version'
+        (transaction version); CHECKLOCKTIMEVERIFY uses 'sequence' and 'locktime'; multisig uses 'redeemscript'. CSV
+        compares relative-lock fields only and does not check transaction input maturity.
         :type env_data: dict()
         :param trace: Write trace information to stdout
         :type trace: bool
@@ -785,7 +791,8 @@ class Script(object):
                             res = self.stack.op_checklocktimeverify(
                                 self.env_data['sequence'], self.env_data.get('locktime'))
                         elif method_name == 'op_checksequenceverify':
-                            res = self.stack.op_checksequenceverify(self.env_data['sequence'], self.env_data['version'])
+                            res = self.stack.op_checksequenceverify(
+                                self.env_data.get('sequence'), self.env_data.get('version'))
                         else:
                             res = method()
                         if res is False:
@@ -1355,31 +1362,46 @@ class Stack(list):
             return False
         return True
 
-    def op_checksequenceverify(self, sequence, version):
+    def op_checksequenceverify(self, sequence=None, version=None):
         """
         Implements CHECKSEQUENCEVERIFY opcode (CSV) as defined in BIP112
 
         CSV is a relative timelock and is added to an output locking script. It locks an output for a certain number
         of blocks or time.
 
-        :param sequence: Sequence value from the transaction
+        The operand remains on the stack. A negative or greater-than-five-byte operand fails. An operand with the
+        disable flag set acts as a NOP and does not require transaction context. Otherwise, the transaction version
+        and input sequence must be supplied; BIP 68's maturity check is performed separately.
+
+        :param sequence: Input sequence value from the transaction
         :type sequence: int
-        :param version: Transaction verion. Must be 2 or higher
+        :param version: Signed or unsigned 32-bit transaction version; interpreted as unsigned for the version check
         :type version: int
 
         :return bool:
         """
-        # TODO: Implement
-        # if sequence == 0xffffffff:
-        #     return False
-        # locktime = decode_num(self[-1])
-        # if locktime < 0:
-        #     return False
-        # if locktime != 0xffffffff:
-        #     if version < 2:
-        #         return False
-        # return True
-        return NotImplementedError
+        if not self or len(self[-1]) > 5:
+            return False
+
+        locktime = decode_num(self[-1])
+        if locktime < 0:
+            return False
+        if locktime & SEQUENCE_LOCKTIME_DISABLE_FLAG:
+            return True
+
+        if type(sequence) is not int or not 0 <= sequence <= 0xffffffff:
+            return False
+        if type(version) is not int or not -(1 << 31) <= version <= 0xffffffff:
+            return False
+        if (version & 0xffffffff) < 2 or sequence & SEQUENCE_LOCKTIME_DISABLE_FLAG:
+            return False
+
+        mask = SEQUENCE_LOCKTIME_TYPE_FLAG | SEQUENCE_LOCKTIME_MASK
+        locktime_masked = locktime & mask
+        sequence_masked = sequence & mask
+        if (locktime_masked & SEQUENCE_LOCKTIME_TYPE_FLAG) != (sequence_masked & SEQUENCE_LOCKTIME_TYPE_FLAG):
+            return False
+        return (locktime_masked & SEQUENCE_LOCKTIME_MASK) <= (sequence_masked & SEQUENCE_LOCKTIME_MASK)
 
     def op_nop4(self):
         return True

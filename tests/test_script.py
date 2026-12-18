@@ -683,8 +683,66 @@ class TestStack(unittest.TestCase):
             sequence=1, tx_locktime=2 ** 40))
         self.assertFalse(Stack([b'']).op_checklocktimeverify(sequence=1, tx_locktime=None))
 
-    # TODO: Add
-    # def test_op_checksequenceverify(self):
+    def test_op_checksequenceverify(self):
+        disable_flag = 1 << 31
+        type_flag = 1 << 22
+        cases = [
+            (5, 5, 2, True),
+            (6, 5, 2, False),
+            (type_flag | 2, type_flag | 2, 2, True),
+            (type_flag | 2, type_flag | 1, 2, False),
+            (type_flag | 1, 1, 2, False),
+            (1, 1, 1, False),
+            (1, 0xffffffff, 2, False),
+            (0x00410005, 0x00c20007, 2, True),  # Reserved bits are ignored
+            (1, 1, 0xffffffff, True),  # Version is interpreted as an unsigned 32-bit value
+            (1, 1, -1, True),
+        ]
+        for required, sequence, version, expected in cases:
+            with self.subTest(required=required, sequence=sequence, version=version):
+                stack = Stack([encode_num(required)])
+                original = stack.copy()
+                self.assertEqual(stack.op_checksequenceverify(sequence, version), expected)
+                self.assertEqual(stack, original)
+
+        # Five-byte Script numbers are permitted, and minimal encoding is not required by CSV.
+        stack = Stack([b'\x05\x00\x00\x00\x00'])
+        self.assertTrue(stack.op_checksequenceverify(sequence=5, version=2))
+        self.assertEqual(stack, [b'\x05\x00\x00\x00\x00'])
+
+        # The operand disable flag makes CSV a NOP before transaction context is consulted.
+        for operand in (disable_flag, disable_flag | 1):
+            with self.subTest(disabled_operand=operand):
+                stack = Stack([encode_num(operand)])
+                self.assertTrue(stack.op_checksequenceverify())
+                self.assertEqual(stack, [encode_num(operand)])
+
+        invalid_operands = [b'\x81', b'\x01\x00\x00\x00\x00\x00']
+        for operand in invalid_operands:
+            with self.subTest(operand=operand.hex()):
+                stack = Stack([operand])
+                self.assertFalse(stack.op_checksequenceverify(sequence=5, version=2))
+                self.assertEqual(stack, [operand])
+
+        for sequence, version in ((None, 2), (5, None), (-1, 2), (1 << 32, 2), (5, 1 << 32),
+                                  (5, -(1 << 31) - 1)):
+            with self.subTest(sequence=sequence, version=version):
+                stack = Stack([encode_num(1)])
+                self.assertFalse(stack.op_checksequenceverify(sequence, version))
+                self.assertEqual(stack, [encode_num(1)])
+        self.assertFalse(Stack([]).op_checksequenceverify(sequence=5, version=2))
+
+    def test_script_checksequenceverify_context(self):
+        script = Script.parse_str('5 OP_CHECKSEQUENCEVERIFY 1')
+        self.assertTrue(script.evaluate(env_data={'sequence': 5, 'version': 2}))
+        self.assertFalse(Script.parse_str('5 OP_CHECKSEQUENCEVERIFY 1').evaluate())
+
+        disabled_operand = Script([encode_num(1 << 31), op.op_checksequenceverify, op.op_1])
+        self.assertTrue(disabled_operand.evaluate())
+
+        skipped_csv = Script([op.op_0, op.op_if, op.op_1, op.op_checksequenceverify,
+                              op.op_endif, op.op_1])
+        self.assertTrue(skipped_csv.evaluate())
 
     def test_op_if(self):
         s = Script([op.op_5, op.op_1, op.op_if, op.op_2, op.op_else, op.op_5, op.op_endif, op.op_add, op.op_1])
