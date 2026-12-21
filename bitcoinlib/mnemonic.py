@@ -170,9 +170,13 @@ class Mnemonic(object):
         words = self.sanitize_mnemonic(words)
         if isinstance(words, TYPE_TEXT):
             words = words.split(' ')
+        wordlist = self._wordlist
+        if not all(word in wordlist for word in words):
+            # Phrase in another language than this instance, use the wordlist of the detected language
+            wordlist = Mnemonic(self.detect_language(' '.join(words))).wordlist()
         wi = []
         for word in words:
-            wi.append(self._wordlist.index(word))
+            wi.append(wordlist.index(word))
         ent_length = int(len(words) * 4/3)
         ent = change_base(wi, 2048, 256, ent_length, output_even=False)
         if includes_checksum:
