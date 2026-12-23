@@ -103,6 +103,28 @@ BitcoinLib is used at `Blocksmurfer Explorer <https://blocksmurfer.io/>`_ and ma
 https://github.com/1200wd/bitcoinlib/network/dependents
 
 
+Sponsors
+--------
+
+Bitcoinlib is an open-source project with no commercial backing. Test infrastructure, servers and other resources are paid from the maintainers' own pockets —
+sponsorship makes that sustainable and a bit less personal.
+
+Donations are used for:
+
+- **Bounties on open issues** — bug fixes, security reviews and roadmap
+  features (see the issue tracker for currently bountied work)
+- **Test infrastructure** — CI runs, service-provider accounts for integration
+  tests
+
+Every contribution helps, whether it's a one-off coffee or a recurring
+sponsorship. If you are using bitcoinlib in a commercial product and
+cannot sponsor, starring the repository and reporting bugs is the
+next best thing.
+
+.. image:: https://img.shields.io/badge/Sponsor-%E2%9D%A4-ea4aaa?style=for-the-badge&logo=github-sponsors&logoColor=white
+   :target: https://github.com/sponsors/1200wd
+   :alt: Sponsor on GitHub Sponsors
+
 Contact
 -------
 
