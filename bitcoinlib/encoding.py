@@ -51,20 +51,27 @@ except ImportError:
         _logger.warning("The bip38_decrypt and bip38_encrypt methods need a scrypt library to work!")
         USING_MODULE_SCRYPT = False
 
-USE_FASTECDSA = os.getenv("USE_FASTECDSA") not in ["false", "False", "0", "FALSE"]
-try:
-    if USE_FASTECDSA is not False:
-        from fastecdsa.encoding.der import DEREncoder
-        USE_FASTECDSA = True
-except ImportError:
-    pass
-if 'fastecdsa' not in sys.modules:
-    _logger.warning("Could not include fastecdsa library, using slower ecdsa instead.")
-    USE_FASTECDSA = False
+# Elliptic curve operations use the coincurve library (Python bindings for libsecp256k1) if it can be imported, and the
+# pure Python ecdsa library otherwise. Set the environment variable USE_COINCURVE to "false" to use the ecdsa library.
+USE_COINCURVE = os.getenv("USE_COINCURVE") not in ["false", "False", "0", "FALSE"]
+if USE_COINCURVE:
+    try:
+        import coincurve
+    except ImportError:
+        USE_COINCURVE = False
+        _logger.warning("Could not include coincurve library, using the slower ecdsa library instead. The ecdsa "
+                        "library is not protected against side-channel attacks. Install coincurve to use libsecp256k1.")
+else:
+    _logger.warning("coincurve is disabled by the USE_COINCURVE environment variable, using the slower ecdsa library "
+                    "instead. The ecdsa library is not protected against side-channel attacks.")
+if not USE_COINCURVE:
     try:
         import ecdsa
     except ImportError:
-        raise ImportError("Could not include ecdsa library. Please install fastecdsa or ecdsa library.")
+        raise ImportError("Could not include ecdsa library. Please install coincurve or ecdsa library.")
+
+# The fastecdsa library is not used anymore, this constant is only kept so existing imports do not break.
+USE_FASTECDSA = False
 
 
 class EncodingError(Exception):
