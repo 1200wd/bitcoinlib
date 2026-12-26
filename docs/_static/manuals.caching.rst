@@ -24,7 +24,7 @@ By default the cache is stored in an SQLite database in the database folder: ~/.
 The location and type of database can be changed in the config.ini with the default_databasefile_cache variable.
 
 Other types of databases can be used as well, check
-http://bitcoinlib.readthedocs.io/en/latest/_static/manuals.databases.html for more information.
+https://bitcoinlib.readthedocs.io/en/latest/source/_static/manuals.databases.html for more information.
 
 
 Disable caching
