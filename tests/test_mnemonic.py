@@ -68,6 +68,23 @@ class TestMnemonics(unittest.TestCase):
         phrase = 'usage grid neither voice worry armor sudden core excuse keen stand pudding'
         self.assertEqual(Mnemonic().to_entropy(phrase), b'\xef\x8c\xceP\xfa\xbf\xdc\x17\xf6!\x82O\x0f7RV')
 
+    def test_mnemonic_to_entropy_detected_language(self):
+        entropy = bytes.fromhex('7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f')
+        for language in ['french', 'spanish', 'japanese']:
+            phrase = Mnemonic(language).to_mnemonic(entropy)
+            self.assertEqual(Mnemonic().to_entropy(phrase), entropy)
+
+    def test_mnemonic_to_seed_detected_language_invalid_checksum(self):
+        mnemo = Mnemonic('french')
+        words = mnemo.to_mnemonic('7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f').split(' ')
+        words[-1] = mnemo.word(mnemo.wordlist().index(words[-1]) + 1)
+        self.assertRaisesRegex(ValueError, 'Invalid checksum', Mnemonic().to_seed, ' '.join(words))
+
+    def test_mnemonic_from_passphrase_detected_language(self):
+        phrase = Mnemonic('spanish').to_mnemonic('7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f')
+        k = HDKey.from_passphrase(phrase)
+        self.assertEqual(k.wif(), HDKey.from_seed(Mnemonic('spanish').to_seed(phrase)).wif())
+
     def test_mnemonic_to_mnemonic(self):
         self.assertEqual(Mnemonic().to_mnemonic('28acfc94465fd2f6774759d6897ec122'),
                          'chunk gun celery million wood kite tackle twenty story episode raccoon dutch')
