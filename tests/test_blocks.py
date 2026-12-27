@@ -80,6 +80,17 @@ class TestBlocks(unittest.TestCase, CustomAssertions):
         self.assertEqual(b.total_in, 0)
         self.assertEqual(b.total_out, 5000000000)
 
+    def test_blocks_parse_genesis_testnet(self):
+        raw_block = '0100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3' \
+                    'e67768f617fc81bc3888a51323a9fb8aa4b1e5e4adae5494dffff001d1aa4ae18010100000001000000000000000000' \
+                    '0000000000000000000000000000000000000000000000ffffffff4d04ffff001d0104455468652054696d657320303' \
+                    '32f4a616e2f32303039204368616e63656c6c6f72206f6e206272696e6b206f66207365636f6e64206261696c6f7574' \
+                    '20666f722062616e6b73ffffffff0100f2052a01000000434104678afdb0fe5548271967f1a67130b7105cd6a828e03' \
+                    '909a67962e0ea1f61deb649f6bc3f4cef38c4f35504e51ec112de5c384df7ba0b8d578a4c702b6bf11d5fac00000000'
+        b = Block.parse(to_bytes(raw_block), height=0, parse_transactions=True, network='testnet')
+        self.assertEqual(b.block_hash.hex(), '000000000933ea01ad0ee984209779baaec3ced90fa3f408719526f8d77f4943')
+        self.assertEqual(b.transactions[0].network.name, 'testnet')
+        self.assertEqual(b.transactions[0].outputs[0].address, 'mpXwg4jMtRhuSpVq4xS3HFHmCmWp9NyGKt')
 
     def test_blocks_create_block(self):
         block_hash = '00000000000023b05c9ae15577257daf17029604eba0a58824e93306e44d0c62'
