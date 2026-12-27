@@ -269,6 +269,10 @@ def deserialize_address(address, encoding=None, network=None):
             if check != checksum and encoding == 'base58':
                 raise BKeyError("Invalid address %s, checksum incorrect" % address)
             elif check == checksum:
+                if len(address_bytes) != 25:
+                    # Do not add the address to the message, it could be a private key: WIF or BIP38
+                    raise EncodingError("Invalid address, decoded length should be 25 bytes not %d" %
+                                        len(address_bytes))
                 address_prefix = key_hash[0:1]
                 networks_p2pkh = network_by_value('prefix_address', address_prefix.hex())
                 networks_p2sh = network_by_value('prefix_address_p2sh', address_prefix.hex())

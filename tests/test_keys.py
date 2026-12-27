@@ -1058,6 +1058,26 @@ class TestAddress(unittest.TestCase):
                                 "encoding base58",
                                 deserialize_address, 'bc1qk077yl8zf6yty25rgrys8h40j8adun267y3m44', encoding='base58')
 
+    def test_keys_address_deserialize_invalid_length(self):
+        # Base58 strings with a valid checksum, but not 25 bytes long. From Bitcoin Core's key_io_invalid.json, see
+        # https://github.com/bitcoin/bitcoin/blob/master/src/test/data/key_io_invalid.json
+        invalid_addresses = [
+            '1GAdfviErV2Ew95FPtZyikz2qGP3gyCB6Hyu94sedAkPpA523m3fQwps9YKUZkKgQckGPKhRsFR',
+            '37G2kMDLpmWVhimxRdzwNfE8JFvWXnJYnVcXeeGrek2qumdJuK7XArcVVpRtLLjRra3t64BEPF2',
+            'giymtio7u7oqWtmC9YnvAEKkLF3JQpAdkEFkVJKYrVDfaLbhaDpX1ihfF2vZmya1i61fwLPC3YQ',
+            'gep8xr77FyPW6zYP15RiV9W8nL6w2HyHB16cUDakfyDceMA6ZzUdhJjk2LPuLYHnLkBqkRTTi6z',
+            '2Csgzy2T287YAjeU5tFtt1nPshBZAUFQi4WtgaWyZGKSBNnKXHy2Tmxo8QK4Mfdds977ShcDWC5o',
+            # 21 instead of 20 bytes hash
+            '1EjbzLqi2yA9hyvptdrW9RHDzDYzfdUnpsD',
+        ]
+        for address in invalid_addresses:
+            with self.subTest(address=address):
+                self.assertRaisesRegex(EncodingError, "decoded length should be 25 bytes",
+                                       deserialize_address, address)
+                self.assertRaisesRegex(EncodingError, "decoded length should be 25 bytes",
+                                       deserialize_address, address, encoding='base58')
+                self.assertRaisesRegex(EncodingError, "decoded length should be 25 bytes", Address.parse, address)
+
     def test_keys_address_deserialize_litecoin(self):
         address = '3N59KFZBzpnq4EoXo2cDn2GKjX1dfkv1nB'
         addr_dict = deserialize_address(address, network='litecoin_legacy')

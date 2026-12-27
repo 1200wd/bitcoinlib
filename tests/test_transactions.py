@@ -222,6 +222,12 @@ class TestTransactionOutputs(unittest.TestCase):
         with self.assertRaises(TransactionError):
             Output(1000, testnet_address, public_key=public_key, network='bitcoin')
 
+    def test_transaction_output_rejects_base58_address_with_invalid_length(self):
+        # From Bitcoin Core's key_io_invalid.json: valid checksum, but a 50 bytes hash instead of 20
+        address = '1GAdfviErV2Ew95FPtZyikz2qGP3gyCB6Hyu94sedAkPpA523m3fQwps9YKUZkKgQckGPKhRsFR'
+        t = Transaction()
+        self.assertRaisesRegex(EncodingError, "decoded length should be 25 bytes", t.add_output, 100000, address)
+
     def test_transaction_output_rejects_conflicting_address_metadata(self):
         address = 'bc1p0xlxvlhemja6c4dqv22uapctqupfhlxm9h8z3k2e72q4k9hcz7vqzk5jj0'
         lock_script = '512079be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798'
