@@ -113,6 +113,24 @@ class TestMnemonics(unittest.TestCase):
             e = Mnemonic().to_entropy(m)
             self.assertEqual(len(e), 32)
 
+    def test_mnemonic_to_seed_japanese(self):
+        # vector 0 from bip32JP/bip32JP.github.io test_JP_BIP39.json, linked in BIP39
+        words = '\u3000'.join(['あいこくしん'] * 11 + ['あおぞら'])
+        seed = Mnemonic('japanese').to_seed(words, '㍍ガバヴァぱばぐゞちぢ十人十色')
+        self.assertEqual(seed.hex(), 'a262d6fb6122ecf45be09c50492b31f92e9beb7d9a845987a02cefda57a15f9c'
+                                     '467a17872029a9e92299b5cbdf306e3a0ee620245cbd508959b6cb7ca637bd55')
+
+    def test_mnemonic_to_seed_password_normalized(self):
+        words = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about'
+        self.assertEqual(Mnemonic().to_seed(words, 'caf\u00e9'), Mnemonic().to_seed(words, 'cafe\u0301'))
+        self.assertEqual(Mnemonic().to_seed(words, 'TREZOR').hex()[:16], 'c55257c360c07c72')
+        key = HDKey.from_passphrase(words, password='caf\u00e9', witness_type='legacy')
+        self.assertEqual(key, HDKey.from_passphrase(words, password='cafe\u0301', witness_type='legacy'))
+
+    def test_mnemonic_to_seed_password_invalid_checksum(self):
+        words = '\u3000'.join(['あいこくしん'] * 12)
+        self.assertRaisesRegex(ValueError, "Invalid checksum", Mnemonic('japanese').to_seed, words, 'caf\u00e9')
+
 
 if __name__ == '__main__':
     unittest.main()
