@@ -179,7 +179,7 @@ manage public and private keys and managing transactions.
 
 For the full command line wallet documentation please read
 
-http://bitcoinlib.readthedocs.io/en/latest/_static/manuals.command-line-wallet.html
+https://bitcoinlib.readthedocs.io/en/latest/source/_static/manuals.command-line-wallet.html
 
 
 Service providers
@@ -202,7 +202,7 @@ Other Databases
 ---------------
 
 Bitcoinlib uses the SQLite database by default but other databases are supported as well.
-See http://bitcoinlib.readthedocs.io/en/latest/_static/manuals.databases.html for instructions on how to use
+See https://bitcoinlib.readthedocs.io/en/latest/source/_static/manuals.databases.html for instructions on how to use
 MySQL or PostgreSQL.
 
 
