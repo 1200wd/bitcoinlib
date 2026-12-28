@@ -119,6 +119,26 @@ class TestBlocks(unittest.TestCase, CustomAssertions):
         self.assertEqual(b.transactions[155].txid, 'e3d6cb87bd37ca53509cdc9ecdabf82ef966d9b25a2598b7de87c8173beb40d5')
         self.assertTrue(b.check_proof_of_work())
 
+    def test_blocks_parse_low_block_height(self):
+        # BIP34 height is pushed with OP_1 - OP_16 or with less than 3 bytes for the first blocks of a network
+        raw_testnet4_5 = '0000002065423b98daaac93472d7e456679d8e843e3084018a415ca4ca94578f00000000b13fc4911ceee33a' \
+                         'b2ae58f359bd49512636f484cb78750cbd7e7a8038bf5a28d0d63866ffff001dd7e6a4290101000000000101' \
+                         '0000000000000000000000000000000000000000000000000000000000000000ffffffff095500062f407769' \
+                         '7a2fffffffff0200f2052a010000001976a9140a59837ccd4df25adc31cdad39be6a8d97557ed688ac000000' \
+                         '0000000000266a24aa21a9ede2f61c3f71d1defd3fa999dfa36953755c690689799962b48bebd836974e8cf9' \
+                         '0120000000000000000000000000000000000000000000000000000000000000000000000000'
+        raw_testnet4_300 = '00000020906113bdf525939335266cc9e4f6c21b76c61dd266a5e6ad9b4fe7000000000094de6a5c695332d5' \
+                           '604e52175756229dc9109ac91563135be347115b4d6a37635bee3866ffff001d72338e260101000000000101' \
+                           '0000000000000000000000000000000000000000000000000000000000000000ffffffff0a022c01062f4077' \
+                           '697a2fffffffff0200f2052a01000000160014a54e2a1ec06389203887661535ed118b7d0538890000000000' \
+                           '000000266a24aa21a9ede2f61c3f71d1defd3fa999dfa36953755c690689799962b48bebd836974e8cf90120' \
+                           '000000000000000000000000000000000000000000000000000000000000000000000000'
+        for raw_block, height in [(raw_testnet4_5, 5), (raw_testnet4_300, 300)]:
+            b = Block.parse(to_bytes(raw_block), parse_transactions=True, network='testnet4')
+            self.assertEqual(b.height, height)
+            b = Block.parse(to_bytes(raw_block), height=height, parse_transactions=True, network='testnet4')
+            self.assertEqual(b.height, height)
+
     def test_blocks_parse_block_exceptions(self):
         # self.assertRaisesRegex(ValueError, "Specified block height is different than calculated block height "
         #                        "according to BIP0034", Block.parse, self.rb250000, parse_transactions=False,

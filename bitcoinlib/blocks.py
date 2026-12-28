@@ -103,7 +103,11 @@ class Block:
                 and self.version_int > 1:
             # first bytes of unlocking script of coinbase transaction contains block height (BIP0034)
             if self.transactions[0].coinbase and self.transactions[0].inputs[0].unlocking_script:
-                calc_height = int.from_bytes(self.transactions[0].inputs[0].unlocking_script[1:4] + b'\x00', 'little')
+                script = self.transactions[0].inputs[0].unlocking_script
+                if 0x51 <= script[0] <= 0x60:  # Heights 1 to 16 are encoded as OP_1 to OP_16
+                    calc_height = script[0] - 0x50
+                else:
+                    calc_height = int.from_bytes(script[1:1 + min(script[0], 3)], 'little')
                 if height and calc_height != height and height > 227835:
                     raise ValueError("Specified block height %d is different than calculated block height according to "
                                      "BIP0034" % height)
