@@ -29,6 +29,10 @@ PROVIDERNAME = 'mempool'
 # Please note: In the Blockstream API, the first couple of Bitcoin blocks are not correctly indexed,
 # so transactions from these blocks are missing.
 
+# Size of the pages after the first page of an address history
+HISTORY_PAGE_SIZE = 25
+HISTORY_MAX_PAGES = 20
+
 _logger = logging.getLogger(__name__)
 
 
@@ -129,27 +133,24 @@ class MempoolClient(BaseClient):
         return self._parse_transaction(tx)
 
     def gettransactions(self, address, after_txid='', limit=MAX_TRANSACTIONS):
+        # The address history is listed newest first: walk back to after_txid or to the first transaction
         prtxs = []
-        before_txid = ''
-        while True:
-            txs = self.compose_request('address', address, 'txs', before_txid)
-            prtxs += txs
-            if len(txs) == 25:
-                before_txid = txs[-1:][0]['txid']
-            else:
+        res = self.compose_request('address', address, 'txs')
+        for _ in range(HISTORY_MAX_PAGES):
+            txids = [tx['txid'] for tx in res]
+            if after_txid in txids:
+                prtxs += res[:txids.index(after_txid)]
                 break
-            if len(prtxs) > 100:
+            prtxs += res
+            # The size of the first page differs per server, but it is never smaller than the other pages
+            if len(res) < HISTORY_PAGE_SIZE:
                 break
-        txs = []
-        for tx in prtxs[::-1]:
-            t = self._parse_transaction(tx)
-            if t:
-                txs.append(t)
-            if t.txid == after_txid:
-                txs = []
-            if len(txs) > limit:
-                break
-        return txs[:limit]
+            confirmed_txids = [tx['txid'] for tx in res if tx['status']['confirmed']]
+            res = self.compose_request('address', address, 'txs/chain', confirmed_txids[-1] if confirmed_txids else '')
+        else:
+            raise ClientError("Mempool: more than %d transactions to walk through for address %s" %
+                              (len(prtxs), address))
+        return [self._parse_transaction(tx) for tx in prtxs[::-1][:limit]]
 
     def getrawtransaction(self, txid):
         return self.compose_request('tx', txid, 'hex')
