@@ -21,13 +21,16 @@
 import logging
 from datetime import datetime, timezone
 from bitcoinlib.main import MAX_TRANSACTIONS
-from bitcoinlib.services.baseclient import BaseClient
+from bitcoinlib.services.baseclient import BaseClient, ClientError
 from bitcoinlib.transactions import Transaction
 
 
 PROVIDERNAME = 'blockstream'
 # Please note: In the Blockstream API, the first couple of Bitcoin blocks are not correctly indexed,
 # so transactions from these blocks are missing.
+
+HISTORY_PAGE_SIZE = 25
+HISTORY_MAX_PAGES = 20
 
 _logger = logging.getLogger(__name__)
 
@@ -146,34 +149,30 @@ class BlockstreamClient(BaseClient):
 
     def gettransactions(self, address, after_txid='', limit=MAX_TRANSACTIONS):
         self.latest_block = self.blockcount() if not self.latest_block else self.latest_block
+        # The address history is listed newest first: walk back to after_txid or to the first transaction
         prtxs = []
-        before_txid = ''
-        while True:
-            parameter = 'txs'
-            if before_txid:
-                parameter = 'txs/chain/%s' % before_txid
-            res = self.compose_request('address', address, parameter)
+        res = self.compose_request('address', address, 'txs')
+        for _ in range(HISTORY_MAX_PAGES):
+            txids = [tx['txid'] for tx in res]
+            if after_txid in txids:
+                prtxs += res[:txids.index(after_txid)]
+                break
             prtxs += res
-            if len(res) == 25:
-                before_txid = res[-1:][0]['txid']
-            else:
+            # The first page also has the unconfirmed transactions, so it can be larger than the other pages
+            if len(res) < HISTORY_PAGE_SIZE:
                 break
-            if len(prtxs) > limit:
-                break
-        txs = []
-        if len(set([x['status'].get('block_height', '-1') for x in prtxs])) > 1:
-            prtxs.sort(key=lambda x: x['status'].get('block_height', '-1'))
+            confirmed_txids = [tx['txid'] for tx in res if tx['status']['confirmed']]
+            res = self.compose_request('address', address, 'txs/chain', confirmed_txids[-1] if confirmed_txids else '')
         else:
-            prtxs =  prtxs[::-1]
-        for tx in prtxs:
+            raise ClientError("Blockstream: more than %d transactions to walk through for address %s" %
+                              (len(prtxs), address))
+        txs = []
+        for tx in prtxs[::-1][:limit]:
             t = self._parse_transaction(tx)
-            if t:
-                txs.append(t)
-            if t.txid == after_txid:
-                txs = []
-            if len(txs) > limit:
-                break
-        return txs[:limit]
+            if not t:
+                raise ClientError("Blockstream: too many outputs to parse transaction %s" % tx['txid'])
+            txs.append(t)
+        return txs
 
     def getrawtransaction(self, txid):
         return self.compose_request('tx', txid, 'hex')
