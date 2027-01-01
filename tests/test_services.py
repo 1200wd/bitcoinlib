@@ -864,6 +864,17 @@ class TestServiceCache(unittest.TestCase):
                 except:
                     pass
 
+    def test_service_cache_getbalance_keeps_addresslist(self):
+        srv = ServiceTest(cache_uri=DATABASE_CACHE_UNITTESTS2)
+        srv.blockcount = lambda: 900000
+        srv._provider_execute = lambda method, addresses: 7 * len(addresses)
+        cached = ['1CounterpartyXXXXXXXXXXXXXXXUWLpVr', '1BitcoinEaterAddressDontSendf59kuE']
+        addresslist = cached + ['1111111111111111111114oLvT2']
+        for address in cached:
+            srv.cache.store_address(address, last_block=900000, balance=100)
+        self.assertEqual(srv.getbalance(addresslist), 207)
+        self.assertEqual(srv.getbalance(addresslist), 207)
+
     def test_service_cache_transactions(self):
         srv = ServiceTest(cache_uri=DATABASE_CACHE_UNITTESTS2)
         address = '1JQ7ybfFBoWhPJpjoihezpeAjd2xv9nXaN'
