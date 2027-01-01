@@ -254,13 +254,16 @@ class Service(object):
             addresslist = [addresslist]
 
         tot_balance = 0
-        while addresslist:
-            for address in addresslist:
-                db_addr = self.cache.getaddress(address)
-                if db_addr and db_addr.last_block and db_addr.last_block >= self.blockcount() and db_addr.balance:
-                    tot_balance += db_addr.balance
-                    addresslist.remove(address)
+        not_cached = []  # a new list, the one of the caller has to stay complete
+        for address in addresslist:
+            db_addr = self.cache.getaddress(address)
+            if db_addr and db_addr.last_block and db_addr.last_block >= self.blockcount() and db_addr.balance:
+                tot_balance += db_addr.balance
+            else:
+                not_cached.append(address)
 
+        addresslist = not_cached
+        while addresslist:
             balance = self._provider_execute('getbalance', addresslist[:addresses_per_request])
             if balance:
                 tot_balance += balance
